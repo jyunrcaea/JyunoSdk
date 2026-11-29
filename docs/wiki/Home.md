@@ -19,12 +19,12 @@
 ## 설치
 
 - **실행 파일**: [Releases](https://github.com/jyunrcaea/JyunoSdk/releases)에서 운영체제에 맞는 `jyuno`를 받으세요. .NET 설치가 필요 없습니다.
-- **dotnet tool**: `dotnet tool install -g JyunoSdk`
-- **라이브러리**: `dotnet add package JyunoSdk.NativeJs` (또는 `JyunoSdk.Analysis`, `JyunoSdk.LanguageServer`)
+- **dotnet tool**: `dotnet tool install -g JyunoSdk` (0.8.0부터 .NET 11 런타임 필요)
+- **라이브러리**: `dotnet add package JyunoSdk.NativeJs` (또는 `JyunoSdk.Analysis`, `JyunoSdk.LanguageServer`, 0.8.0부터 `net11.0`)
 
 ```
 $ jyuno --version
-JyunoSdk 0.5.0 (Jyuno 1.6.1)
+JyunoSdk 0.8.0 (Jyuno 1.8.0)
 ```
 
 ## Native JS 문서

@@ -21,11 +21,16 @@ public sealed class TextDocument
     {
         if (analysis is null || !ReferenceEquals(analyzed_with , options))
         {
-            analysis = JyunoDocument.Parse(Text , options);
+            //runtime.load의 상대 경로는 이 문서의 파일 기준 (Jyuno 1.8.0)
+            analysis = JyunoDocument.Parse(Text , options.ScriptPath is null && PathOf(Uri) is string path ? options with { ScriptPath = path } : options);
             analyzed_with = options;
         }
         return analysis;
     }
+
+    /// <summary>file:// 주소라면 그 파일의 로컬 경로</summary>
+    public static string? PathOf(string uri)
+        => System.Uri.TryCreate(uri , UriKind.Absolute , out var parsed) && parsed.IsFile ? parsed.LocalPath : null;
 
     public void Replace(string text , int version)
     {

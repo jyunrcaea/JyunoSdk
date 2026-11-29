@@ -25,6 +25,8 @@ public sealed partial class JyunoLanguageServer
             return builtin.ToMarkdown();
         if (name.IsHostName)
             return $"```jyuno\n{name.Name}\n```\n*프로그램이 제공하는 함수/변수*";
+        if (name.LoadedFrom is LoadedScript load)
+            return $"```jyuno\n{name.Name}\n```\n*runtime.load로 불러온 '{load.Path}'이/가 최상위에 만드는 함수/변수 ({load.Line}번째 줄)*";
         if (name.MemberOf is Symbol owner)
             return $"```jyuno\n{name.Name}\n```\n*구조체 값의 멤버 (변수 '{owner.Name}'에 구조체 값을 넣으면 선언되는 필드 또는 구조체 함수)*";
         return null;

@@ -25,7 +25,8 @@ public static class Program
 
 옵션:
   --file, -file                  파일/디렉터리/경로를 다루는 명령어(file.*, directory.*, path.*)를 허용합니다.
-  --commands <묶음,...>          사용할 명령어 묶음 (console, math, file, default, all)
+  --runtime                      다른 스크립트 파일 불러오기와 새 인터프리터(runtime.*, interpret)를 허용합니다. (Jyuno 1.8.0부터)
+  --commands <묶음,...>          사용할 명령어 묶음 (console, math, file, runtime, default, all)
   --host <이름,...>              (check) 프로그램이 따로 제공하는 함수/변수 이름
   --optimize, -O                 (실행) 실험적 최적화(탈출 분석, 인라이닝)를 켭니다. (Jyuno 1.5.2부터)
   --native-js [출력 파일]        Native JS로 변환해서 저장합니다. (node 출력파일.js 로 실행)
@@ -99,6 +100,9 @@ public static class Program
                 case "--file" or "-file" or "--allow-file":
                     commands |= CommandGroups.File;
                     break;
+                case "--runtime" or "-runtime":
+                    commands |= CommandGroups.Runtime;
+                    break;
                 case "-console" or "-default" or "-math":
                     //이전 JyunoPrompt의 옵션 (기본으로 포함됨)
                     break;
@@ -110,6 +114,7 @@ public static class Program
                             "console" => CommandGroups.Console,
                             "math" => CommandGroups.Math,
                             "file" => CommandGroups.File,
+                            "runtime" => CommandGroups.Runtime,
                             "default" => CommandGroups.Default,
                             "all" => CommandGroups.All,
                             "essential" or "none" => CommandGroups.Essential,
@@ -167,6 +172,10 @@ public static class Program
         if (parsed.NativeJs)
             return ExportNativeJs(path , parsed.NativeJsOutput ?? Path.ChangeExtension(path , ".js") , runtime , parsed.MemoryGuard);
         using Interpreter interpreter = runtime.Create(File.ReadAllLines(path));
+        //runtime.load와 interpret는 상대 경로를 이 파일의 디렉터리 기준으로 찾음 (Jyuno 1.8.0)
+        interpreter.ScriptPath = Path.GetFullPath(path);
+        //오류 위치: runtime.load로 불러온 파일의 줄이라면 그 파일과 그 파일 안의 줄
+        string where(int line) => Program.where(interpreter , path , line);
         //실험적 최적화 (Jyuno 1.5.2부터, 기본값은 꺼짐): 결과는 같고 구조체 복사와 작은 함수 호출이 빨라짐
         interpreter.EscapeAnalysis = parsed.Optimize;
         interpreter.Inlining = parsed.Optimize;
@@ -192,18 +201,18 @@ public static class Program
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         {
-            Console.Error.WriteLine($"{path}:{interpreter.LastErrorLine + 1}: 실행을 멈췄습니다.");
+            Console.Error.WriteLine($"{where(interpreter.LastErrorLine)}: 실행을 멈췄습니다.");
             return 130;
         }
         catch (JyunoException e)
         {
-            Console.Error.WriteLine($"{where(path , e.Line >= 0 ? e.Line : interpreter.LastErrorLine)}: 오류: {e.Message}");
+            Console.Error.WriteLine($"{where(e.Line >= 0 ? e.Line : interpreter.LastErrorLine)}: 오류: {e.Message}");
             return 1;
         }
         //Jyuno 오류가 아닌 예외(호스트 함수의 버그 등)도 스택 추적 대신 줄 번호와 메시지만 출력
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            Console.Error.WriteLine($"{where(path , interpreter.LastErrorLine)}: 오류: {e.GetType().Name}: {e.Message}");
+            Console.Error.WriteLine($"{where(interpreter.LastErrorLine)}: 오류: {e.GetType().Name}: {e.Message}");
             return 1;
         }
         finally
@@ -213,6 +222,17 @@ public static class Program
     }
     //오류 위치 (줄 번호는 1부터, 알수 없다면 파일 이름만)
     static string where(string path , int line) => line >= 0 ? $"{path}:{line + 1}" : path;
+    //runtime.load로 불러온 파일의 줄이라면 그 파일(현재 디렉터리 기준 상대 경로)과 그 파일 안의 줄 (Jyuno 1.8.0의 Interpreter.Locate)
+    static string where(Interpreter interpreter , string path , int line)
+    {
+        if (line < 0)
+            return path;
+        var (file , local) = interpreter.Locate(line);
+        if (file is null || file == interpreter.ScriptPath)
+            return where(path , local);
+        string relative = Path.GetRelativePath(Environment.CurrentDirectory , file);
+        return where(relative.StartsWith(".." , StringComparison.Ordinal) ? file : relative , local);
+    }
 
     //Jyuno 코드를 JavaScript로 변환해서 저장 (실행하지 않음)
     static int ExportNativeJs(string path , string output , Runtime runtime , bool memory_guard = true)
@@ -245,7 +265,8 @@ public static class Program
                 errors++;
                 continue;
             }
-            var document = JyunoDocument.Parse(File.ReadAllText(path) , options);
+            //runtime.load의 상대 경로는 이 파일 기준 (Jyuno 1.8.0)
+            var document = JyunoDocument.Parse(File.ReadAllText(path) , options with { ScriptPath = Path.GetFullPath(path) });
             foreach (var diagnostic in document.Diagnostics)
             {
                 Console.WriteLine($"{path}:{diagnostic}");

@@ -27,6 +27,16 @@ public sealed partial class JyunoLanguageServer
     {
         connection = new JsonRpcConnection(input , output);
         this.log = log;
+        //runtime.load로 불러오는 파일 (Jyuno 1.8.0): 편집기에 열려 있다면 저장하지 않은 내용, 아니라면 디스크
+        options = options with { ReadScript = ReadScript };
+    }
+
+    string? ReadScript(string path)
+    {
+        foreach (var document in documents.Values)
+            if (TextDocument.PathOf(document.Uri) is string open && string.Equals(open , path , OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+                return document.Text;
+        return File.Exists(path) ? File.ReadAllText(path) : null;
     }
 
     /// <summary>현재 분석 설정</summary>
@@ -266,7 +276,7 @@ public sealed partial class JyunoLanguageServer
 
     /// <summary>
     /// 설정 읽기 (initializationOptions 또는 workspace/didChangeConfiguration의 jyuno 항목)
-    /// <code>{ "commands": ["console", "math", "file"] | "default" | "all", "hostNames": ["myFunc"], "undefinedNames": true }</code>
+    /// <code>{ "commands": ["console", "math", "file", "runtime"] | "default" | "all", "hostNames": ["myFunc"], "undefinedNames": true }</code>
     /// </summary>
     public static AnalyzerOptions ReadOptions(JsonObject settings , AnalyzerOptions current)
     {
@@ -288,6 +298,7 @@ public sealed partial class JyunoLanguageServer
                         "console" => CommandGroups.Console,
                         "math" => CommandGroups.Math,
                         "file" => CommandGroups.File,
+                        "runtime" => CommandGroups.Runtime,
                         "all" => CommandGroups.All,
                         "default" => CommandGroups.Default,
                         _ => CommandGroups.Essential

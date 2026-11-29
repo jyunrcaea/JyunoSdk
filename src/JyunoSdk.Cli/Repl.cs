@@ -43,6 +43,8 @@ public sealed class Repl
             if (!File.Exists(path))
                 throw new JyunoException($"'{path}' 파일이 존재하지 않습니다.");
             using Interpreter script = Runtime.Create(File.ReadAllLines(path));
+            //파일 안의 runtime.load, interpret는 그 파일의 디렉터리 기준 (Jyuno 1.8.0)
+            script.ScriptPath = Path.GetFullPath(path);
             return script.Run();
         });
         Runtime.AddFunction("history" , _ => string.Join('\n' , Interpreter.scripts.Select(s => s.script)));

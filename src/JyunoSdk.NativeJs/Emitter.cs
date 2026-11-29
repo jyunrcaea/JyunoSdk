@@ -1534,6 +1534,9 @@ sealed class Emitter
             write($"  tryRegion: [{string.Join("," , try_regions())}],");
         if (uses_files)
             write("  files: true,");
+        //runtime.exit, runtime.memorylimit (Jyuno 1.8.0의 런타임 명령어): 쓰는 프로그램만 런타임이 등록
+        if (host_refs.Values.Any(r => r.Name is "runtime.exit" or "runtime.memorylimit" && globals.ContainsKey(r.Name)))
+            write("  runtime: true,");
         write("});");
         write("})();");
         write("if (typeof module === 'object' && module && module.exports) module.exports = JyunoProgram;");
