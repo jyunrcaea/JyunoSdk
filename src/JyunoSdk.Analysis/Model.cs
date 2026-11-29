@@ -39,7 +39,20 @@ public static class DiagnosticCodes
     public const string KeywordArguments = "JY2004";
     /// <summary>프로그램이 제공하지 않을수 있는 내장 명령어 묶음 (file 등)</summary>
     public const string CommandGroup = "JY2005";
+    /// <summary>runtime.load로 불러올 파일을 찾을수 없음 (Jyuno 1.8.0의 런타임 명령어)</summary>
+    public const string LoadFile = "JY2006";
 }
+
+/// <summary>
+/// 문자열 상수 하나로 쓴 <c>runtime.load "경로"</c> (Jyuno 1.8.0, 분석할 때 그 파일을 읽어서 최상위에 만드는 이름을 알아냄)
+/// </summary>
+/// <param name="Line">runtime.load가 있는 줄 (0부터)</param>
+/// <param name="Token">경로 문자열 토큰</param>
+/// <param name="Path">적힌 그대로의 경로</param>
+/// <param name="FullPath">찾은 절대 경로 (Jyuno의 Runtime.ResolveScriptPath, 경로가 잘못되었다면 null)</param>
+/// <param name="Found">파일을 읽었는지</param>
+/// <param name="Names">불러온 파일(과 그 파일이 다시 불러온 파일)이 최상위에 만드는 이름</param>
+public sealed record LoadedScript(int Line , SourceToken Token , string Path , string? FullPath , bool Found , IReadOnlyCollection<string> Names);
 
 /// <summary>분석 중에 발견한 문제</summary>
 /// <param name="Unnecessary">실행되지 않는 코드인지 (편집기에서 흐리게 표시)</param>
@@ -221,6 +234,8 @@ public sealed class NameOccurrence
     /// (예: me.name의 me, l.from.x의 l.from 또는 l) 구조체 값을 대입하면 Jyuno가 멤버 이름을 선언하므로 정의되지 않은 이름으로 보지 않음
     /// </summary>
     public Symbol? MemberOf { get; internal set; }
+    /// <summary>스크립트에는 없지만 <c>runtime.load</c>로 불러온 파일이 최상위에 만드는 이름이라면 그 파일 (Jyuno 1.8.0)</summary>
+    public LoadedScript? LoadedFrom { get; internal set; }
     public bool IsDefinition => Role is not (OccurrenceRole.Call or OccurrenceRole.Read or OccurrenceRole.Deletion);
     /// <summary>바깥 변수를 바꿀수도 있는 정의 (일반 대입)</summary>
     internal bool IsWeakDefinition => Role is OccurrenceRole.Assignment;

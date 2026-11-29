@@ -32,9 +32,10 @@ Jyuno 인터프리터는 NuGet의 [`Jyuno`](https://www.nuget.org/packages/Jyuno
 ```
 dotnet tool install -g JyunoSdk
 ```
+0.8.0부터 .NET 11 런타임이 필요합니다. (NuGet 라이브러리도 `net11.0`, 0.7.0까지는 .NET 8)
 
 ### 소스에서 빌드
-.NET 8 SDK가 필요합니다.
+.NET 11 SDK가 필요합니다. (0.8.0부터)
 ```
 dotnet run --project src/JyunoSdk.Cli
 ```
@@ -56,13 +57,25 @@ jyuno --version                버전을 출력합니다.
 
 옵션:
   --file, -file                파일/디렉터리/경로를 다루는 명령어(file.*, directory.*, path.*)를 허용합니다.
-  --commands <묶음,...>        사용할 명령어 묶음 (console, math, file, default, all)
+  --runtime                    다른 스크립트 파일 불러오기와 새 인터프리터(runtime.*, interpret)를 허용합니다. (0.8.0부터)
+  --commands <묶음,...>        사용할 명령어 묶음 (console, math, file, runtime, default, all)
   --host <이름,...>            (check) 프로그램이 따로 제공하는 함수/변수 이름
   --optimize, -O               (실행) 실험적 최적화(탈출 분석, 인라이닝)를 켭니다. (Jyuno 1.5.2부터)
   --native-js [출력 파일]      Native JS로 변환해서 저장합니다. (node 출력파일.js 로 실행)
   --no-memory-guard            (Native JS) 메모리 한도 검사를 위한 코드를 넣지 않습니다. (0.6.0부터)
 ```
 실행 중 오류는 `파일:줄: 오류: 메시지`로 출력하고 종료 코드 1을 반환합니다. Ctrl+C를 누르면 실행 중인 줄이 끝난 뒤에 멈추고 종료 코드 130을 반환하며, 한번 더 누르면 바로 끝납니다. (0.5.1부터)
+
+### 런타임 명령어 (0.8.0부터)
+`--runtime`(또는 `--commands default,runtime`)을 주면 Jyuno 1.8.0의 [런타임 명령어](https://github.com/jyunrcaea/Jyuno/wiki/런타임-명령어)를 쓸수 있습니다. 보안상 기본으로는 꺼져 있습니다. (스크립트가 다른 파일을 읽고 스레드를 만들수 있음)
+```
+$ jyuno run app.jyuno --runtime
+lib/util.jyuno:6: 오류: boom
+```
+- `runtime.load "경로"`, `interpret "경로"`의 상대 경로는 현재 디렉터리가 아니라 실행한 스크립트 파일이 있는 디렉터리를 기준으로 찾습니다. (`Interpreter.ScriptPath`)
+- `runtime.load`로 불러온 파일에서 난 오류는 그 파일과 그 파일 안의 줄로 알려줍니다. (`Interpreter.Locate`)
+- `runtime.exit (값)`은 함수 안에서도 스크립트를 바로 끝내며, 오류가 아니므로 종료 코드는 0입니다.
+- 대화형 프롬프트는 모든 명령어 묶음을 켜고 실행하므로 런타임 명령어도 쓸수 있습니다.
 
 ### 대화형 프롬프트
 ```
@@ -98,6 +111,7 @@ palindrome.jyuno:6:21: warning JY2001: 'text.at'은/는 정의되지 않은 함�
 오류 0개, 경고 1개
 ```
 스크립트를 실행할 프로그램이 따로 추가하는 함수가 있다면 `--host text.at,other`로 알려주세요. 오류가 있으면 종료 코드 1을 반환합니다.
+`--runtime`을 주면 `runtime.load "경로"`(문자열 상수 하나)로 불러오는 파일을 읽어서, 그 파일이 최상위에 만드는 함수/변수/구조체를 정의되지 않은 이름으로 보지 않습니다. 파일을 찾을수 없다면 JY2006 경고를 냅니다. (0.8.0부터)
 
 ## 언어 서버
 
@@ -122,7 +136,8 @@ palindrome.jyuno:6:21: warning JY2001: 'text.at'은/는 정의되지 않은 함�
   "undefinedNames": true
 }
 ```
-- `commands`: 스크립트를 실행할 프로그램이 제공하는 명령어 묶음. `"default"`(console, math), `"all"`, 또는 `["console", "math", "file"]` 같은 배열 (기본값 `"default"`)
+- `commands`: 스크립트를 실행할 프로그램이 제공하는 명령어 묶음. `"default"`(console, math), `"all"`, 또는 `["console", "math", "file", "runtime"]` 같은 배열 (기본값 `"default"`)
+  - `runtime`이 있으면 `runtime.load "경로"`로 불러오는 파일을 문서 파일 기준으로 찾아서 읽고(편집기에 열려 있으면 저장하지 않은 내용), 그 파일이 최상위에 만드는 이름은 정의되지 않은 이름으로 경고하지 않습니다. hover에는 어느 파일에서 왔는지 보여줍니다. (0.8.0부터)
 - `hostNames`: 프로그램이 `Runtime.AddFunction`/`AddVariable`로 추가하는 이름들
 - `undefinedNames`: 정의되지 않은 이름을 경고할지 (기본값 `true`)
 
@@ -154,7 +169,8 @@ vim.lsp.enable('jyuno')
 | JY2002 | 경고 | 함수를 괄호 없이 인자로 넘김 (값을 읽을수 없음) |
 | JY2003 | 경고 | 실행되지 않고 무시되는 토큰 |
 | JY2004 | 경고/오류 | if/while/repeat/goto/return/ttl/throw의 값이 없거나 둘 이상 |
-| JY2005 | 경고 | 설정된 프로그램이 제공하지 않는 명령어 묶음 (예: file) |
+| JY2005 | 경고 | 설정된 프로그램이 제공하지 않는 명령어 묶음 (예: file, runtime) |
+| JY2006 | 경고 | `runtime.load`로 불러올 파일을 찾을수 없음 (0.8.0부터, 런타임 명령어 묶음이 있을 때) |
 
 ## Native JS
 > 소개, 사용법, 제약, 동작 원리, 연구 결과(성능과 호환성 검증)는 [위키](https://github.com/jyunrcaea/JyunoSdk/wiki/Native-JS)에 자세히 정리되어 있습니다.
@@ -165,6 +181,7 @@ Jyuno 코드를 JavaScript로 변환합니다. 만들어진 파일에는 Jyuno �
 0.5.1부터 Jyuno 1.6.2의 동작(배열/리스트의 `[1, 2]` 문자열, 사칙연산 오류 메시지, 필드 이름으로 하는 구조체 비교, 문자열을 돌려주는 `console.read`)을 따릅니다.
 0.6.0부터 Jyuno 1.7.0을 사용합니다. 0.7.0부터(Jyuno 1.7.1) 시간 제한 블록(`ttl` ~ `endttl`)과 예외 처리(`try` / `catch` / `tried`, `throw`)도 변환합니다. ttl을 쓰지 않는 프로그램은 전과 똑같은 코드로 변환됩니다. ([아래](#시간-제한과-예외-처리-070부터))
 0.7.0부터 Jyuno 1.7.1의 파일, 디렉토리, 경로 명령어(`file.*`, `directory.*`, `path.*`)도 변환합니다. Node.js에서 인터프리터와 같은 결과를 냅니다. ([아래](#파일과-디렉토리-070부터))
+0.8.0부터 Jyuno 1.8.0을 사용합니다. 런타임 명령어 중 `runtime.exit`와 `runtime.memorylimit`을 변환합니다. ([아래](#런타임-명령어-080부터-1))
 ```
 jyuno hello.jyuno --native-js          # hello.js 생성
 jyuno hello.jyuno --native-js out.js   # out.js 생성
@@ -182,6 +199,8 @@ node hello.js                          # 표준 입출력으로 실행
 | 블록 구조 오류(짝이 없는 end 등)는 실행 전에 알려줌 | |
 | 구조체(`struct`) 생성자 안에서 다른 구조체를 정의할수 없음 | `struct a` 안의 `struct b` |
 | 구조체 값을 담은 변수의 멤버 이름(`p.x`, `p.show`)을 `func`/`local`/`param`/`struct`로 다시 정의할수 없음 (실행 중 오류) | `p = point 1 2` 다음의 `func p.show` |
+| (런타임 명령어를 켰을 때) 다른 인터프리터를 만들거나 다루는 명령어를 쓸수 없음 | `interpret "a.jyuno"`, `runtime.interpreters` |
+| (런타임 명령어를 켰을 때) `runtime.load`로 다른 파일을 불러올수 없음 (맨 위에서 문자열 상수로 불러오는 것도 아직 지원하지 않음) | `runtime.load "lib.jyuno"` |
 
 프로그램이 제공하는 변수(`console.title` 등)에 값을 대입하는건 허용됩니다. 계산된 goto 대상이 블록 안쪽이라면 실행 중에 `Native JS 제약` 오류가 납니다.
 
@@ -248,6 +267,16 @@ program.run({
 program.run({ files: false }); // 파일 명령어를 등록하지 않음 (인터프리터에서 허용하지 않은 것처럼 "존재하지 않는 함수" 오류)
 ```
 
+### 런타임 명령어 (0.8.0부터)
+인터프리터처럼 런타임 명령어를 허용하고 변환하면(명령줄은 `--runtime`, 라이브러리는 `AddJyunoCommandType.Runtime`을 켠 `Runtime`의 `GetGlobals()`) 다음 명령어를 쓸수 있습니다.
+```
+jyuno check.jyuno --native-js --runtime
+```
+- `runtime.exit (값)`: 함수, `ttl`, `try` 안에서도 프로그램을 바로 끝냅니다. `catch`로 잡을수 없고, `run()`은 최상위에서 `return`한 것처럼 `status: 'ok'`와 그 값을 돌려줍니다.
+- `runtime.memorylimit`: `run`의 `memoryLimit`(기본 256MB, 0은 제한 없음)입니다. 읽기 전용이라 대입하면 인터프리터와 같은 오류가 납니다.
+- `runtime.load`, `interpret`, `runtime.interpreters`는 변환하지 않고 오류로 알려줍니다. Jyuno 1.8.0은 스크립트 맨 위에서 `runtime.load "경로"`로 불러오는 파일(`ScriptAnalysis.HeaderLoads`)을 함께 변환할수 있게 해 두었지만, JyunoSdk는 아직 이를 지원하지 않습니다.
+- 런타임 명령어를 쓰지 않는 프로그램은 전과 똑같은 코드로 변환됩니다.
+
 ### 라이브러리
 ```cs
 using JyunoSdk.NativeJs;
@@ -270,6 +299,7 @@ using JyunoSdk.Analysis;
 var document = JyunoDocument.Parse(File.ReadAllText("code.jyuno"), new AnalyzerOptions {
     Commands = CommandGroups.Default,
     HostNames = new[] { "text.at" },
+    ScriptPath = "code.jyuno",  // runtime.load의 상대 경로 기준 (Commands에 CommandGroups.Runtime이 있을 때, 0.8.0부터)
 });
 foreach (var diagnostic in document.Diagnostics)
     Console.WriteLine(diagnostic);

@@ -11,6 +11,8 @@ Native JS는 변수와 함수를 **미리 정해진 자리**에 두고 **직접 
 | **goto로 블록(if, while, repeat, for, ttl) 안쪽에 들어가기** | `goto inner` (inner가 `if` 안에 있음) | `Native JS 제약: goto로 블록(if, while, repeat, for, ttl) 안쪽으로 들어갈수 없습니다.` |
 | 블록 구조 오류 (짝이 없는 `end` 등) | | 실행 전에 알려줌 ([아래](#블록-구조-오류는-실행-전에-알려줍니다)) |
 | **구조체 생성자 안에서 구조체 정의** (Jyuno 1.5.1부터) | `struct a` 안의 `struct b` | `Native JS 제약: 구조체(struct) 안에서 구조체를 정의할수 없습니다.` |
+| **다른 인터프리터를 만들거나 다루기** (Jyuno 1.8.0, 런타임 명령어를 켰을 때) | `r = interpret "a.jyuno"`, `runtime.interpreters` | `Native JS 제약: 'interpret'(다른 인터프리터를 만들거나 다루는 명령어)은/는 쓸수 없습니다.` |
+| **다른 파일 불러오기** (Jyuno 1.8.0, 런타임 명령어를 켰을 때) | `runtime.load "lib.jyuno"` | 맨 위가 아니거나 문자열 상수가 아니라면 `Native JS 제약: runtime.load는 스크립트 맨 위(...)에서 ... 쓸수 있습니다.`, 맨 위에서 문자열 상수로 불러와도 `Native JS: runtime.load로 다른 파일('lib.jyuno')을 불러오는 것은 아직 지원하지 않습니다.` (JyunoSdk 0.8.0) |
 
 이 검사는 Jyuno 라이브러리의 `ScriptAnalysis.CheckNativeJs(globals)`가 하므로, 편집기나 다른 도구에서도 같은 결과를 얻을수 있습니다.
 
@@ -19,6 +21,7 @@ Native JS는 변수와 함수를 **미리 정해진 자리**에 두고 **직접 
 - **프로그램이 제공하는 변수**(`console.title` 등)에 값을 대입하는 것은 재정의가 아니므로 괜찮습니다.
 - **연산자**(Jyuno 1.6.0의 `+`, `==`, `&&`, `??`, `?:`, `x += 1` 등)와 **구조체의 연산자 함수**(`func +`)는 모두 변환합니다. (JyunoSdk 0.5.0부터) 다시 정의할수 없는 연산자나 구조체 밖의 연산자 함수 같은 문법 오류는 인터프리터처럼 그 줄에 도달했을 때 같은 메시지로 알려줍니다.
 - **시간 제한 블록(`ttl`)과 예외 처리(`try`/`catch`/`tried`, `throw`)**(Jyuno 1.7.0)도 변환합니다. (JyunoSdk 0.7.0부터, Jyuno 1.7.1 필요) `goto`로 `try` 본문이나 `catch` 본문 안쪽에 들어가는 것은 인터프리터에서도 실행할때 나는 오류(`catch`로 잡을수 있음)이므로 Native JS도 그 자리에서 같은 오류를 냅니다.
+- **`runtime.exit`와 `runtime.memorylimit`**(Jyuno 1.8.0의 런타임 명령어)은 변환합니다. (JyunoSdk 0.8.0부터) `runtime.exit`는 인터프리터처럼 함수, `ttl`, `try` 안에서도 바로 끝내고 `catch`로 잡히지 않으며, `runtime.memorylimit`은 `run`의 `memoryLimit`(기본 256MB)입니다. ([[사용하기|Native-JS-Usage#8-런타임-명령어-080부터]])
 - **같은 블록이나 바깥 블록으로 가는 goto**는 모두 됩니다. 반복문 탈출, 뒤로 돌아가는 루프, `goto else`/`goto end`, 레이블 변수나 계산한 값으로 하는 이동도 그 값이 갈수 있는 줄이면 됩니다.
 
 ```jyuno

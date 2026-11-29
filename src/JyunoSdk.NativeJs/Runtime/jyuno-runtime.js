@@ -176,6 +176,8 @@ function thrownMessage(v) {
   if (typeof v === 'string') return v;
   try { return show(v); } catch (e) { return '(문자열로 바꿀수 없는 값)'; }
 }
+// runtime.exit (Jyuno 1.8.0의 JyunoExitException): 스크립트의 catch로 잡을수 없고 ttl도 그대로 빠져나가며, run()이 그 값을 돌려주며 끝남 (최상위의 return과 같음)
+class JyunoExit { constructor(value) { this.value = value; } }
 class GrammarSignal extends Error {
   constructor(line, message) { super(message); this.line = line; }
 }
@@ -1639,6 +1641,14 @@ function addConsole(host, io) {
   let title = 'Jyuno';
   host.set('console.title', { kind: 'var', get: () => title, set: (v) => { const t = textOf(v); if (t === null) throw nullError(); title = t; io.title(t); } });
 }
+// 런타임 명령어 (Jyuno 1.8.0, Runtime.AddJyunoCommandType.Runtime): Native JS에서는 runtime.exit와 runtime.memorylimit만 쓸수 있음 (runtime.load, interpret, runtime.interpreters는 변환할 때 오류)
+function addRuntime(host, memoryLimit) {
+  host.set('runtime.exit', { kind: 'func', fn: (args) => {
+    if (args.length > 1) throw new JyunoError('runtime.exit 다음에는 끝낼 때 돌려줄 값 하나만 올수 있습니다.');
+    throw new JyunoExit(args.length === 0 ? null : args[0]);
+  } });
+  host.set('runtime.memorylimit', { kind: 'var', get: () => memoryLimit, set: () => { throw new JyunoError("'runtime.memorylimit'은/는 읽기 전용이므로 값을 대입할수 없습니다."); } });
+}
 function addMath(host) {
   for (const k of Object.keys(mathFunctions)) host.set(k, { kind: 'func', fn: mathFunctions[k] });
   for (const k of Object.keys(mathConstants)) host.set(k, { kind: 'const', value: mathConstants[k] });
@@ -1819,18 +1829,20 @@ function createProgram(factory, meta) {
       clear: options.clear ?? (() => { if (!options.write) output = ''; }),
       title: options.title ?? (() => {}),
     };
+    const memoryLimit = options.memoryLimit ?? DEFAULT_MEMORY_LIMIT;
+    if (!(memoryLimit >= 0)) throw new RangeError('memoryLimit은 0 이상이어야 합니다. (0은 제한 없음)');
     const host = new Map();
     addConsole(host, io);
     addMath(host);
     // 파일, 디렉토리, 경로 (Jyuno 1.7.1): 변환한 코드가 쓸 때만 (addFiles는 jyuno-runtime-files.js), options.files: false라면 등록하지 않음 (없는 명령어 오류)
     if (meta.files && options.files !== false) addFiles(host, options);
+    // runtime.exit, runtime.memorylimit (Jyuno 1.8.0): 런타임 명령어를 켜고 변환한 코드가 쓸 때만
+    if (meta.runtime) addRuntime(host, memoryLimit);
     // 프로그램이 추가한 함수에는 구조체 값의 복사본을 넘김 (C#의 StructValue와 같음)
     const ownArgs = (fn) => (args) => fn(args.map(own));
     for (const [name, e] of Object.entries(options.host ?? {})) host.set(name, typeof e === 'function' ? { kind: 'func', fn: ownArgs(e) } : e && e.kind === 'func' ? { ...e, fn: ownArgs(e.fn) } : e);
     // 메모리 한도 (호스트 함수가 다른 프로그램을 실행할수 있으므로 끝나면 되돌림)
     const savedMem = { ...MEM };
-    const memoryLimit = options.memoryLimit ?? DEFAULT_MEMORY_LIMIT;
-    if (!(memoryLimit >= 0)) throw new RangeError('memoryLimit은 0 이상이어야 합니다. (0은 제한 없음)');
     Object.assign(MEM, { limit: memoryLimit, guard: !!meta.memoryGuard && memoryLimit > 0, used: 0, live: 0, next: memoryLimit > 0 ? MEM_MIN_STEP : Infinity, roots: [], temps: [] });
     let main;
     try { main = factory(R, helpers(meta), hostApi(host)); } catch (e) { Object.assign(MEM, savedMem); throw e; }
@@ -1841,6 +1853,7 @@ function createProgram(factory, meta) {
       const value = main();
       return done({ status: 'ok', value, text: describe(value), type: typeName(value) });
     } catch (e) {
+      if (e instanceof JyunoExit) return done({ status: 'ok', value: e.value, text: describe(e.value), type: typeName(e.value) });
       if (e instanceof GrammarSignal) return done({ status: 'grammar', message: e.message, line: e.line });
       const line = e instanceof JyunoThrown ? e.jyunoLine : errorLine(e);
       if (e && e.hostAbort) { e.jyunoLine = line; throw e; } // 출력 제한 등은 호스트가 처리 (오류 줄은 e.jyunoLine)

@@ -75,6 +75,12 @@ public static class NativeJsCompiler
         var globals = options.Globals ?? DefaultGlobals;
         ScriptAnalysis analysis = ScriptAnalysis.Analyze(lines);
         var errors = analysis.CheckNativeJs(globals);
+        //runtime.load (Jyuno 1.8.0): 맨 위에서 문자열 상수로 불러오는 파일(HeaderLoads)을 함께 변환하는 것은 아직 지원하지 않음
+        if (globals.ContainsKey("runtime.load") && analysis.HeaderLoads.Count > 0)
+        {
+            errors = errors.Concat(analysis.HeaderLoads.Select(load => new GrammarError(load.Line , $"Native JS: runtime.load로 다른 파일('{load.Path}')을 불러오는 것은 아직 지원하지 않습니다. (인터프리터에서만 쓸수 있음)")))
+                .OrderBy(e => e.Line).ToList();
+        }
         if (errors.Count > 0)
             return new(errors , null);
         string code = new Emitter(analysis , globals , options).Emit();

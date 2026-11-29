@@ -32,9 +32,10 @@ Download the `jyuno` file for your operating system from [Releases](https://gith
 ```
 dotnet tool install -g JyunoSdk
 ```
+Since 0.8.0, the .NET 11 runtime is required. (The NuGet libraries target `net11.0` too; up to 0.7.0, .NET 8)
 
 ### Build from source
-Clone the [repository](https://github.com/jyunrcaea/JyunoSdk) and run (requires the .NET 8 SDK):
+Clone the [repository](https://github.com/jyunrcaea/JyunoSdk) and run (requires the .NET 11 SDK since 0.8.0):
 ```
 dotnet run --project src/JyunoSdk.Cli
 ```
@@ -57,13 +58,25 @@ jyuno --version                Print the version.
 
 Options:
   --file, -file                Allow commands that work with files/directories/paths (file.*, directory.*, path.*).
-  --commands <group,...>       Command groups to use (console, math, file, default, all)
+  --runtime                    Allow loading other script files and new interpreters (runtime.*, interpret). (since 0.8.0)
+  --commands <group,...>       Command groups to use (console, math, file, runtime, default, all)
   --host <name,...>            (check) Names of functions/variables provided separately by the program
   --optimize, -O               (run) Turn on experimental optimizations (escape analysis, inlining). (Jyuno 1.5.2+)
   --native-js [output file]    Translate to Native JS and save. (Run it with node <output file>.js)
   --no-memory-guard            (Native JS) Leave out the code for the memory limit check. (since 0.6.0)
 ```
 A runtime error is printed as `file:line: 오류: message` and returns exit code 1. Ctrl+C stops after the running line and returns exit code 130; pressing it again exits immediately. (since 0.5.1)
+
+### Runtime commands (since 0.8.0)
+With `--runtime` (or `--commands default,runtime`), scripts can use the [runtime commands](https://github.com/jyunrcaea/Jyuno/wiki/Runtime-Commands) of Jyuno 1.8.0. They are off by default for security (scripts can read other files and create threads).
+```
+$ jyuno run app.jyuno --runtime
+lib/util.jyuno:6: 오류: boom
+```
+- Relative paths in `runtime.load "path"` and `interpret "path"` are resolved from the directory of the script file that was run, not the current directory. (`Interpreter.ScriptPath`)
+- An error in a file loaded with `runtime.load` is reported with that file and the line in that file. (`Interpreter.Locate`)
+- `runtime.exit (value)` ends the script right away, even inside a function. It is not an error, so the exit code is 0.
+- The interactive prompt runs with every command group on, so the runtime commands work there too.
 
 ### Interactive prompt
 ```
@@ -100,6 +113,7 @@ palindrome.jyuno:6:21: warning JY2001: 'text.at'은/는 정의되지 않은 함�
 ```
 (Messages are currently printed in Korean. The example says `'text.at'` is an undefined function/variable; 0 errors, 1 warning.)  
 If the program that runs the script adds its own functions, pass them with `--host text.at,other`. The exit code is 1 when there are errors.
+With `--runtime`, files loaded with `runtime.load "path"` (a single string constant) are read, and the functions/variables/structs they create at the top level are not reported as undefined names. A file that can't be found gets a JY2006 warning. (since 0.8.0)
 
 ## Language server
 
@@ -124,7 +138,8 @@ Configure with the `jyuno` section of `initializationOptions` or `workspace/didC
   "undefinedNames": true
 }
 ```
-- `commands`: command groups provided by the program that runs the script. `"default"` (console, math), `"all"`, or an array such as `["console", "math", "file"]` (default `"default"`)
+- `commands`: command groups provided by the program that runs the script. `"default"` (console, math), `"all"`, or an array such as `["console", "math", "file", "runtime"]` (default `"default"`)
+  - With `runtime`, files loaded with `runtime.load "path"` are found relative to the document's file and read (the unsaved text if the file is open in the editor), and the names they create at the top level are not reported as undefined. Hover shows which file a name comes from. (since 0.8.0)
 - `hostNames`: names the program adds with `Runtime.AddFunction`/`AddVariable`
 - `undefinedNames`: whether to warn about undefined names (default `true`)
 
@@ -156,7 +171,8 @@ vim.lsp.enable('jyuno')
 | JY2002 | Warning | Function passed as an argument without parentheses (its value can't be read) |
 | JY2003 | Warning | Token that is ignored and never run |
 | JY2004 | Warning/Error | Missing or more than one value for if/while/repeat/goto/return/ttl/throw |
-| JY2005 | Warning | Command group not provided by the configured program (e.g. file) |
+| JY2005 | Warning | Command group not provided by the configured program (e.g. file, runtime) |
+| JY2006 | Warning | A file loaded with `runtime.load` can't be found (since 0.8.0, when the runtime command group is on) |
 
 ## Native JS
 > The introduction, usage, restrictions, internals and research results (performance and compatibility verification) are covered in detail in the [wiki](https://github.com/jyunrcaea/JyunoSdk/wiki/Native-JS) (in Korean).
@@ -167,6 +183,7 @@ Since 0.5.0, the operators of Jyuno 1.6.0 (`+`, `==`, `&&`, `?:`, `x += 1`, etc.
 Since 0.5.1, it follows the behavior of Jyuno 1.6.2 (`[1, 2]` text for arrays/lists, arithmetic error messages, struct comparison by field name, and `console.read` returning a string).
 Since 0.6.0, JyunoSdk uses Jyuno 1.7.0. Since 0.7.0 (Jyuno 1.7.1), Native JS also translates time-limit blocks (`ttl` ~ `endttl`) and exception handling (`try` / `catch` / `tried`, `throw`). Programs that don't use `ttl` are translated to exactly the same code as before. (See [below](#time-limits-and-exceptions-since-070))
 Since 0.7.0, the file, directory and path commands of Jyuno 1.7.1 (`file.*`, `directory.*`, `path.*`) are translated too, and give the same results as the interpreter in Node.js. (See [below](#files-and-directories-since-070))
+Since 0.8.0, JyunoSdk uses Jyuno 1.8.0. Of the runtime commands, `runtime.exit` and `runtime.memorylimit` are translated. (See [below](#runtime-commands-since-080-1))
 ```
 jyuno hello.jyuno --native-js          # creates hello.js
 jyuno hello.jyuno --native-js out.js   # creates out.js
@@ -184,6 +201,8 @@ Because variables and functions are translated into fixed slots and called direc
 | Block structure errors (an unmatched end, etc.) are reported before running | |
 | A struct (`struct`) can't be defined inside another struct's constructor | `struct b` inside `struct a` |
 | Member names of a variable holding a struct value (`p.x`, `p.show`) can't be redefined with `func`/`local`/`param`/`struct` (run-time error) | `func p.show` after `p = point 1 2` |
+| (With the runtime commands on) Commands that create or handle other interpreters can't be used | `interpret "a.jyuno"`, `runtime.interpreters` |
+| (With the runtime commands on) Other files can't be loaded with `runtime.load` (loading with a string constant at the top of the script isn't supported yet either) | `runtime.load "lib.jyuno"` |
 
 Assigning a value to a variable provided by the program (such as `console.title`) is allowed. If a computed goto target is inside a block, a `Native JS 제약` (Native JS restriction) error is raised at run time.
 
@@ -250,6 +269,16 @@ program.run({
 program.run({ files: false }); // doesn't register file commands ("does not exist" errors, as if the interpreter didn't allow them)
 ```
 
+### Runtime commands (since 0.8.0)
+When the runtime commands are allowed for translation, as in the interpreter (`--runtime` on the command line, or `GetGlobals()` of a `Runtime` with `AddJyunoCommandType.Runtime` in the library), these commands can be used.
+```
+jyuno check.jyuno --native-js --runtime
+```
+- `runtime.exit (value)`: ends the program right away, even inside a function, `ttl` or `try`. It can't be caught with `catch`, and `run()` returns `status: 'ok'` with the value, as if it were returned at the top level.
+- `runtime.memorylimit`: the `memoryLimit` of `run` (default 256MB, 0 for no limit). It is read-only, and assigning to it raises the same error as the interpreter.
+- `runtime.load`, `interpret` and `runtime.interpreters` are not translated and are reported as errors. Jyuno 1.8.0 makes it possible to translate files loaded with `runtime.load "path"` at the top of the script (`ScriptAnalysis.HeaderLoads`) along with it, but JyunoSdk doesn't support this yet.
+- Programs that don't use the runtime commands are translated to exactly the same code as before.
+
 ### Library
 ```cs
 using JyunoSdk.NativeJs;
@@ -272,6 +301,7 @@ using JyunoSdk.Analysis;
 var document = JyunoDocument.Parse(File.ReadAllText("code.jyuno"), new AnalyzerOptions {
     Commands = CommandGroups.Default,
     HostNames = new[] { "text.at" },
+    ScriptPath = "code.jyuno",  // base for relative paths in runtime.load (when Commands has CommandGroups.Runtime, since 0.8.0)
 });
 foreach (var diagnostic in document.Diagnostics)
     Console.WriteLine(diagnostic);

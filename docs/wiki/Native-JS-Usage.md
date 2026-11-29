@@ -214,3 +214,34 @@ program.run({ files: { fs: null, platform: 'win32', cwd: () => 'C:\\work' } });
 // 파일 명령어를 막기: 인터프리터에서 허용하지 않은 것처럼 "존재하지 않는 함수/변수/명령어" 오류
 program.run({ files: false });
 ```
+
+## 8. 런타임 명령어 (0.8.0부터)
+
+Jyuno 1.8.0의 [런타임 명령어](https://github.com/jyunrcaea/Jyuno/wiki/런타임-명령어) 중 `runtime.exit`와 `runtime.memorylimit`을 변환합니다. 인터프리터처럼 **변환할 때 런타임 명령어를 허용**해야 합니다.
+
+```
+jyuno check.jyuno --native-js --runtime
+node check.js
+```
+
+```cs
+var runtime = new Jyuno.Runtime(Jyuno.Runtime.AddJyunoCommandType.Default | Jyuno.Runtime.AddJyunoCommandType.Runtime);
+var result = NativeJsCompiler.Compile(source, new NativeJsOptions { Globals = runtime.GetGlobals() });
+```
+
+```jyuno
+func check
+    param ok
+    if !ok
+        runtime.exit 1
+    end
+endfunc
+console.writeline runtime.memorylimit   ← run의 memoryLimit (기본 268435456)
+check false
+console.writeline "실행되지 않음"
+```
+
+- `runtime.exit (값)`: 함수, `ttl`, `try` 안에서도 프로그램을 바로 끝냅니다. `catch`로 잡히지 않고, `run()`은 최상위에서 `return`한 것처럼 `status: 'ok'`와 그 값(`value`)을 돌려줍니다. 값이 둘 이상이면 인터프리터와 같은 오류(`catch`로 잡을수 있음)가 납니다.
+- `runtime.memorylimit`: `run`의 `memoryLimit`(바이트, 기본 256MB, 0이면 제한 없음)입니다. 인터프리터에서는 그 인터프리터의 `MemoryLimit`이므로, 같은 값을 보려면 같은 한도로 실행하세요. 읽기 전용이라 대입하면 `'runtime.memorylimit'은/는 읽기 전용이므로 값을 대입할수 없습니다.` 오류가 납니다.
+- `runtime.load`, `interpret`, `runtime.interpreters`는 변환하지 않고 오류로 알려줍니다. ([[제약|Native-JS-Restrictions]]) Jyuno 1.8.0의 `ScriptAnalysis.HeaderLoads`는 스크립트 맨 위에서 문자열 상수로 불러오는 파일을 알려주므로 함께 변환할수 있지만, JyunoSdk는 아직 이를 지원하지 않습니다.
+- 런타임 명령어는 변환한 코드가 이 명령어를 쓸 때만 등록됩니다. 쓰지 않는 프로그램은 전과 같은 코드입니다. 런타임 명령어를 허용하지 않고 변환했다면 인터프리터처럼 "존재하지 않는 함수/변수/명령어" 오류입니다.

@@ -13,8 +13,10 @@ public enum CommandGroups
     Console = 1,
     Math = 2,
     File = 4,
+    /// <summary>스크립트 파일 불러오기와 새 인터프리터 (runtime.*, interpret, Jyuno 1.8.0부터)</summary>
+    Runtime = 8,
     Default = Essential | Console | Math,
-    All = Essential | Console | Math | File
+    All = Essential | Console | Math | File | Runtime
 }
 
 public enum BuiltinKind
@@ -39,6 +41,7 @@ public sealed record Builtin(string Name , BuiltinKind Kind , CommandGroups Grou
         CommandGroups.Console => "console",
         CommandGroups.Math => "math",
         CommandGroups.File => "file",
+        CommandGroups.Runtime => "runtime",
         _ => "기본"
     };
 
@@ -62,6 +65,8 @@ public sealed record Builtin(string Name , BuiltinKind Kind , CommandGroups Grou
         sb.Append($"*{kind} · {GroupName} 명령어*");
         if (Group is CommandGroups.File)
             sb.Append(" · 파일을 다룰수 있는 프로그램에서만 제공됨");
+        if (Group is CommandGroups.Runtime)
+            sb.Append(" · 런타임 명령어를 켠 프로그램에서만 제공됨");
         if (WindowsOnly)
             sb.Append(" · Windows에서만 제공됨");
         return sb.ToString();
@@ -94,7 +99,7 @@ public static class Builtins
     static BuiltinSignature V(string? returns , params BuiltinParameter[] parameters) => new(parameters , returns , true);
 
     //설명 (이름 → 종류, 설명, 호출 형태)
-    static readonly Dictionary<string , (BuiltinKind Kind, string Description, BuiltinSignature[] Signatures)> docs = with_file_docs(with_more_docs(new() {
+    static readonly Dictionary<string , (BuiltinKind Kind, string Description, BuiltinSignature[] Signatures)> docs = with_runtime_docs(with_file_docs(with_more_docs(new() {
         ["null"] = (BuiltinKind.Constant , "값이 없음을 나타내는 상수입니다. Jyuno에서는 void 대신 null을 반환합니다." , Array.Empty<BuiltinSignature>()),
         ["true"] = (BuiltinKind.Constant , "참을 나타내는 상수입니다." , Array.Empty<BuiltinSignature>()),
         ["false"] = (BuiltinKind.Constant , "거짓을 나타내는 상수입니다." , Array.Empty<BuiltinSignature>()),
@@ -144,7 +149,7 @@ public static class Builtins
         ["directory.files"] = (BuiltinKind.Function , "디렉터리 안의 파일 경로 배열을 반환합니다. 경로를 생략하면 현재 디렉터리를 사용합니다." , new[] { S("array") , S("array" , P("path" , "string")) }),
         ["directory.list"] = (BuiltinKind.Function , "디렉터리 안의 하위 디렉터리 경로 배열을 반환합니다. 경로를 생략하면 현재 디렉터리를 사용합니다." , new[] { S("array") , S("array" , P("path" , "string")) }),
         ["directory.move"] = (BuiltinKind.Function , "디렉터리를 이동합니다." , new[] { S("bool" , P("source" , "string") , P("target" , "string")) }),
-    }));
+    })));
 
     //Jyuno 1.4.1~1.4.2에서 추가된 난수, 컬렉션(array.*, list.*), 문자열(string.*) 함수
     static Dictionary<string , (BuiltinKind Kind, string Description, BuiltinSignature[] Signatures)> with_more_docs(Dictionary<string , (BuiltinKind Kind, string Description, BuiltinSignature[] Signatures)> d)
@@ -284,6 +289,20 @@ public static class Builtins
         return d;
     }
 
+    //Jyuno 1.8.0의 런타임 명령어 (Runtime.AddJyunoCommandType.Runtime)
+    static Dictionary<string , (BuiltinKind Kind, string Description, BuiltinSignature[] Signatures)> with_runtime_docs(Dictionary<string , (BuiltinKind Kind, string Description, BuiltinSignature[] Signatures)> d)
+    {
+        const string relative = "상대 경로는 이 줄이 있는 스크립트 파일의 디렉터리를 기준으로 찾습니다. (불러온 파일 안이라면 그 파일, 프로그램이 스크립트 경로를 알려주지 않았다면 현재 작업 디렉터리)";
+        BuiltinParameter path = P("path" , "string");
+        d["runtime.load"] = (BuiltinKind.Function , "스크립트 파일을 불러와서 지금 인터프리터의 최상위 영역에서 실행합니다. 파일이 만든 함수/변수/구조체를 불러온 뒤에 그대로 쓸수 있고, 불러온 파일이 return한 값을 반환합니다. " + relative , new[] { S("any" , path) });
+        d["runtime.exit"] = (BuiltinKind.Function , "함수나 불러온 파일 안에서도 지금 인터프리터를 바로 끝냅니다. 인터프리터는 최상위에서 return한 것처럼 값(생략하면 null)을 돌려줍니다. catch로 잡을수 없고 ttl 블록도 그대로 빠져나갑니다." , new[] { S(null) , S(null , P("value" , "any")) });
+        d["runtime.memorylimit"] = (BuiltinKind.Variable , "지금 인터프리터의 메모리 한도입니다. (바이트, 0이면 제한 없음, 읽기 전용)" , Array.Empty<BuiltinSignature>());
+        d["runtime.interpreters"] = (BuiltinKind.Variable , "같은 런타임의 인터프리터 목록입니다. (interpret 값의 리스트, 만든 순서, 읽기 전용)" , Array.Empty<BuiltinSignature>());
+        d["interpret"] = (BuiltinKind.Function , "같은 런타임에 새 인터프리터를 만들고, 그 인터프리터를 가리키는 구조체 값을 반환합니다. (아직 실행하지 않음) " +
+            "멤버: run(다른 스레드에서 실행 시작), running(실행중인지), error(오류 메시지, 성공이면 null), return(반환값), await(끝날 때까지 기다림), id(만든 순서), file(스크립트의 절대 경로). " + relative , new[] { S("struct" , path) });
+        return d;
+    }
+
     static readonly Lazy<IReadOnlyDictionary<string , Builtin>> all = new(Load);
 
     /// <summary>모든 내장 명령어 (모든 묶음)</summary>
@@ -316,6 +335,17 @@ public static class Builtins
         add(CommandGroups.Console , JyunoCommands.AddConsole);
         add(CommandGroups.Math , JyunoCommands.AddMath);
         add(CommandGroups.File , JyunoCommands.AddFile);
+        //런타임 명령어(1.8.0)는 인터프리터마다 상태가 있어서 JyunoCommands로 따로 추가할수 없으므로, 그 플래그만 켠 런타임의 전역 이름에서 읽음
+        foreach (var (name , global) in new Runtime(Runtime.AddJyunoCommandType.Runtime).GetGlobals())
+        {
+            if (result.ContainsKey(name))
+                continue;
+            BuiltinKind kind = global.Kind switch { Jyuno.Analysis.GlobalKind.Function => BuiltinKind.Function , Jyuno.Analysis.GlobalKind.Constant => BuiltinKind.Constant , _ => BuiltinKind.Variable };
+            if (docs.TryGetValue(name , out var doc))
+                result[name] = new(name , doc.Kind , CommandGroups.Runtime , doc.Description , doc.Signatures);
+            else
+                result[name] = new(name , kind , CommandGroups.Runtime , "Jyuno 내장 명령어입니다." , Array.Empty<BuiltinSignature>()) { Undocumented = true };
+        }
         //console.title은 Windows에서만 추가되지만, 다른 운영체제에서도 문서는 보여줌
         if (!result.ContainsKey("console.title"))
         {

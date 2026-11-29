@@ -12,6 +12,13 @@ public sealed record AnalyzerOptions
     public IReadOnlyCollection<string> HostNames { get; init; } = Array.Empty<string>();
     /// <summary>정의되지 않은 이름을 경고할지</summary>
     public bool ReportUndefinedNames { get; init; } = true;
+    /// <summary>
+    /// 분석하는 스크립트 파일의 경로 (Jyuno 1.8.0). 런타임 명령어 묶음(<see cref="CommandGroups.Runtime"/>)이 있다면
+    /// <c>runtime.load "경로"</c>의 상대 경로를 이 파일의 디렉터리 기준으로 찾고(null이면 현재 작업 디렉터리), 불러온 파일이 만드는 이름은 정의되지 않은 이름으로 보지 않습니다.
+    /// </summary>
+    public string? ScriptPath { get; init; }
+    /// <summary>runtime.load로 불러올 파일(절대 경로)의 내용을 읽는 함수 (없다면 null). 생략하면 디스크에서 읽습니다.</summary>
+    public Func<string , string?>? ReadScript { get; init; }
 
     public static AnalyzerOptions Default { get; } = new();
 }
@@ -25,7 +32,7 @@ public sealed class JyunoDocument
     public static JyunoDocument Parse(string text , AnalyzerOptions? options = null) => new(Lexer.SplitLines(text) , options ?? AnalyzerOptions.Default);
     public static JyunoDocument Parse(IEnumerable<string> lines , AnalyzerOptions? options = null) => new(lines.ToArray() , options ?? AnalyzerOptions.Default);
 
-    JyunoDocument(string[] lines , AnalyzerOptions options)
+    JyunoDocument(string[] lines , AnalyzerOptions options , HashSet<string>? loading = null)
     {
         Options = options;
         Lines = lines.Select((text , i) => new LineInfo(i , text , Lexer.Tokenize(text))).ToArray();
@@ -34,6 +41,8 @@ public sealed class JyunoDocument
         AssignScopes();
         foreach (var line in Lines)
             new LineParser(this , line).Parse();
+        if (options.Commands.HasFlag(CommandGroups.Runtime))
+            LoadScripts(loading ?? new(StringComparer.Ordinal));
         Resolve();
         CheckNames();
         diagnostics.Sort((a , b) => a.Line != b.Line ? a.Line.CompareTo(b.Line) : a.Start.CompareTo(b.Start));
@@ -47,6 +56,49 @@ public sealed class JyunoDocument
     public IReadOnlyList<Diagnostic> Diagnostics => diagnostics;
     public IReadOnlyList<NameOccurrence> Names => names;
     public IEnumerable<Symbol> Symbols => scopes.SelectMany(s => s.Symbols.Values);
+    /// <summary>문자열 상수 하나로 쓴 runtime.load (런타임 명령어 묶음이 있을 때만, Jyuno 1.8.0)</summary>
+    public IReadOnlyList<LoadedScript> Loads => loads;
+    readonly List<LoadedScript> loads = new();
+
+    //runtime.load "경로": 그 파일을 읽고 분석해서 최상위에 만드는 이름을 모음 (불러온 파일이 다시 불러온 파일 포함, 서로 불러오는 파일은 한번만)
+    void LoadScripts(HashSet<string> loading)
+    {
+        Func<string , string?> read = Options.ReadScript ?? (path => File.Exists(path) ? File.ReadAllText(path) : null);
+        foreach (var line in Lines)
+        {
+            var tokens = line.Tokens;
+            for (int i = 0 ; i + 1 < tokens.Count ; i++)
+            {
+                if (tokens[i].Name is not "runtime.load" || tokens[i + 1] is not { Type: Jyuno.Compiler.TokenType.Constant , Value: string path } token)
+                    continue;
+                string? full = null;
+                try { full = Jyuno.Runtime.ResolveScriptPath(path , Options.ScriptPath); }
+                catch (Exception e) when (e is ArgumentException or NotSupportedException or System.Security.SecurityException or IOException or Jyuno.JyunoException) { }
+                string? text = null;
+                if (full is not null)
+                {
+                    try { text = read(full); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
+                }
+                if (text is null)
+                {
+                    Report(DiagnosticCodes.LoadFile , DiagnosticSeverity.Warning , full is null ? $"'{path}'은/는 올바른 경로가 아닙니다." : $"runtime.load로 불러올 파일 '{full}'을/를 찾을수 없습니다." , line.Index , token);
+                    loads.Add(new(line.Index , token , path , full , false , Array.Empty<string>()));
+                    continue;
+                }
+                HashSet<string> names = new(StringComparer.Ordinal);
+                if (loading.Add(full!))
+                {
+                    var loaded = new JyunoDocument(Lexer.SplitLines(text) , Options with { ScriptPath = full } , loading);
+                    names.UnionWith(loaded.Script.Symbols.Values.Where(symbol => symbol.Definitions.Count > 0).Select(symbol => symbol.Name));
+                    foreach (var inner in loaded.Loads)
+                        names.UnionWith(inner.Names);
+                    loading.Remove(full!);
+                }
+                loads.Add(new(line.Index , token , path , full , true , names));
+            }
+        }
+    }
 
     readonly List<Block> blocks = new();
     readonly List<Scope> scopes = new();
@@ -387,6 +439,8 @@ public sealed class JyunoDocument
             {
                 if (Builtins.TryGet(occurrence.Name , out var builtin))
                     occurrence.Builtin = builtin;
+                else if (loads.FirstOrDefault(load => load.Names.Contains(occurrence.Name)) is LoadedScript load)
+                    occurrence.LoadedFrom = load;
                 else
                     occurrence.MemberOf = member_owner(occurrence);
                 occurrence.IsHostName = host.Contains(occurrence.Name);
@@ -425,7 +479,7 @@ public sealed class JyunoDocument
     {
         foreach (var occurrence in names)
         {
-            if (occurrence.IsDefinition || occurrence.Symbol is not null || occurrence.IsHostName || occurrence.MemberOf is not null)
+            if (occurrence.IsDefinition || occurrence.Symbol is not null || occurrence.IsHostName || occurrence.MemberOf is not null || occurrence.LoadedFrom is not null)
                 continue;
             if (occurrence.Builtin is Builtin builtin)
             {
