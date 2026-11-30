@@ -59,13 +59,15 @@ jyuno --version                Print the version.
 Options:
   --file, -file                Allow commands that work with files/directories/paths (file.*, directory.*, path.*).
   --runtime                    Allow loading other script files and new interpreters (runtime.*, interpret). (since 0.8.0)
-  --commands <group,...>       Command groups to use (console, math, file, runtime, default, all)
+  --commands <group,...>       Command groups to use (console, math, datetime, file, runtime, default, all)
   --host <name,...>            (check) Names of functions/variables provided separately by the program
   --optimize, -O               (run) Turn on experimental optimizations (escape analysis, inlining). (Jyuno 1.5.2+)
   --native-js [output file]    Translate to Native JS and save. (Run it with node <output file>.js)
   --no-memory-guard            (Native JS) Leave out the code for the memory limit check. (since 0.6.0)
 ```
 A runtime error is printed as `file:line: 오류: message` and returns exit code 1. Ctrl+C stops after the running line and returns exit code 130; pressing it again exits immediately. (since 0.5.1)
+
+The default command group (`default`) is the console, math and date/time (`datetime`, `timespan`, since 0.9.0) commands. Since 0.9.0, JyunoSdk uses the command groups of Jyuno 1.9.0 (`JyunoCommandSetup`).
 
 ### Runtime commands (since 0.8.0)
 With `--runtime` (or `--commands default,runtime`), scripts can use the [runtime commands](https://github.com/jyunrcaea/Jyuno/wiki/Runtime-Commands) of Jyuno 1.8.0. They are off by default for security (scripts can read other files and create threads).
@@ -184,6 +186,7 @@ Since 0.5.1, it follows the behavior of Jyuno 1.6.2 (`[1, 2]` text for arrays/li
 Since 0.6.0, JyunoSdk uses Jyuno 1.7.0. Since 0.7.0 (Jyuno 1.7.1), Native JS also translates time-limit blocks (`ttl` ~ `endttl`) and exception handling (`try` / `catch` / `tried`, `throw`). Programs that don't use `ttl` are translated to exactly the same code as before. (See [below](#time-limits-and-exceptions-since-070))
 Since 0.7.0, the file, directory and path commands of Jyuno 1.7.1 (`file.*`, `directory.*`, `path.*`) are translated too, and give the same results as the interpreter in Node.js. (See [below](#files-and-directories-since-070))
 Since 0.8.0, JyunoSdk uses Jyuno 1.8.0. Of the runtime commands, `runtime.exit` and `runtime.memorylimit` are translated. (See [below](#runtime-commands-since-080-1))
+Since 0.9.0, JyunoSdk uses Jyuno 1.9.0. The date/time commands (`datetime`, `timespan`) are translated too. (See [below](#dates-and-times-since-090))
 ```
 jyuno hello.jyuno --native-js          # creates hello.js
 jyuno hello.jyuno --native-js out.js   # creates out.js
@@ -243,7 +246,7 @@ Jyuno 1.7.0's `ttl` ~ `endttl` and `try` / `catch` / `tried`, `throw` are transl
 - Jumping with `goto` into a `try` body or a `catch` body is the same run-time error as in the interpreter (it can be caught). Jumping into a `ttl` body is not translated (see the restrictions above).
 
 ### Files and directories (since 0.7.0)
-Translates the path (`path.*`), file (`file.*`) and directory (`directory.*`) commands of Jyuno 1.7.1. As with the interpreter, file commands must be allowed when translating. (`--file` on the command line; in the library, `GetGlobals()` of a `Runtime` with `AddJyunoCommandType.File`)
+Translates the path (`path.*`), file (`file.*`) and directory (`directory.*`) commands of Jyuno 1.7.1. As with the interpreter, file commands must be allowed when translating. (`--file` on the command line; in the library, `GetGlobals()` of a `Runtime` after `runtime.AddCommands(JyunoCommandSetup.File)`)
 ```
 jyuno tool.jyuno --native-js --file    # creates tool.js
 node tool.js                           # reads and writes real files
@@ -270,7 +273,7 @@ program.run({ files: false }); // doesn't register file commands ("does not exis
 ```
 
 ### Runtime commands (since 0.8.0)
-When the runtime commands are allowed for translation, as in the interpreter (`--runtime` on the command line, or `GetGlobals()` of a `Runtime` with `AddJyunoCommandType.Runtime` in the library), these commands can be used.
+When the runtime commands are allowed for translation, as in the interpreter (`--runtime` on the command line, or `GetGlobals()` of a `Runtime` after `runtime.AddCommands(JyunoCommandSetup.Runtime)` in the library), these commands can be used.
 ```
 jyuno check.jyuno --native-js --runtime
 ```
@@ -279,11 +282,28 @@ jyuno check.jyuno --native-js --runtime
 - `runtime.load`, `interpret` and `runtime.interpreters` are not translated and are reported as errors. Jyuno 1.8.0 makes it possible to translate files loaded with `runtime.load "path"` at the top of the script (`ScriptAnalysis.HeaderLoads`) along with it, but JyunoSdk doesn't support this yet.
 - Programs that don't use the runtime commands are translated to exactly the same code as before.
 
+### Dates and times (since 0.9.0)
+Translates the date/time commands of Jyuno 1.9.0 (`datetime`, `timespan`, and `datetime.now`, `datetime.parse`, `timespan.fromhours`, etc.). They are in the default command group, so there is nothing to turn on.
+```jyuno
+start = datetime 2026 11 29 14 30 0
+due = start.adddays 3
+console.writeline (due.tostring 'yyyy-MM-dd ddd')   ← 2026-12-02 Wed
+left = due - datetime.now
+console.writeline left.totalhours
+```
+- Values, fields, functions, operators and error messages, as well as C# formatting (standard and custom formats of `tostring`) and parsing (`datetime.parse`, `timespan.parse`, and ParseExact when a format is given), are ported from the .NET implementation. About 1,900 cases of construction, arithmetic, formatting and parsing were matched to the interpreter with differential tests in 12 time zones.
+- Ticks (100 nanoseconds) are handled as BigInt, so the precision is the same as the interpreter.
+- Local time (`'local'`, `tolocal`, `datetime.now`) uses the time zone of the running environment (Node.js, browser). The start and end of daylight saving time and ambiguous times are handled the same as .NET. If the time zone database versions of JS and the operating system differ, old dates whose zone rules changed (usually before 1970) may differ.
+- `datetime.now` and `datetime.utcnow` read only as precisely as the JS clock (microseconds in Node.js, usually 0.1–1 millisecond in browsers).
+- Programs that don't use the date/time commands are translated to exactly the same code as before. If translated without the date/time command group, they are "does not exist" errors, as in the interpreter.
+
 ### Library
 ```cs
+using Jyuno;
 using JyunoSdk.NativeJs;
 
-var runtime = new Jyuno.Runtime();
+var runtime = new Runtime();
+runtime.AddCommands(JyunoCommandSetup.Default);  // since Jyuno 1.9.0, new Runtime() has only the essential commands (Default is console, math and date/time)
 runtime.AddFunction("text.upper", args => args[0]?.ToString()?.ToUpperInvariant());
 var result = NativeJsCompiler.Compile(File.ReadAllText("hello.jyuno"), new NativeJsOptions {
     Globals = runtime.GetGlobals(),  // also treat functions added by the program as names that can't be redefined

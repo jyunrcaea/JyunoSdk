@@ -32,6 +32,12 @@ sealed class Emitter
             foreach (var (name , kinds) in f.InnerScope.Names)
                 member_kinds[name] = member_kinds.TryGetValue(name , out NameKinds k) ? k | kinds : kinds;
         }
+        //시간 명령어 (Jyuno 1.9.0의 datetime, timespan): 쓰는 스크립트만 런타임의 시간 부분을 넣고, 그 값(내장 구조체 값)의 필드/함수 이름을 구조체 멤버로 씀
+        //쓰지 않는 스크립트는 이전과 똑같은 코드를 만듦
+        uses_datetime = analysis.Tokens.Any(line => line.Any(t => t.type is Jyuno.Compiler.TokenType.Name && t.value is string n && is_datetime_command(n) && globals.ContainsKey(n)));
+        if (uses_datetime)
+            foreach (var (name , kinds) in DateTimeMembers)
+                member_kinds[name] = member_kinds.TryGetValue(name , out NameKinds k) ? k | kinds : kinds;
         //ttl/try (Jyuno 1.7.0): 쓰지 않는 스크립트는 이전과 똑같은 코드를 만듦
         if (analysis.Root is Block root)
             foreach (Statement st in all_statements(root))
@@ -91,7 +97,20 @@ sealed class Emitter
     //struct 문장들과, 구조체 영역에 만들어질수 있는 이름(멤버) → 종류 (모든 구조체를 합침)
     readonly List<FunctionStatement> structs = new();
     readonly Dictionary<string , NameKinds> member_kinds = new();
-    bool has_structs => structs.Count > 0;
+    bool has_structs => structs.Count > 0 || uses_datetime;
+
+    //─────────── 시간 (Jyuno 1.9.0) ───────────
+    //datetime, timespan 값은 런타임(jyuno-runtime-datetime.js)의 내장 구조체 값: 필드는 상수, 함수와 연산자는 구조체 함수
+    readonly bool uses_datetime;
+    static bool is_datetime_command(string name) => name is "datetime" or "timespan" || name.StartsWith("datetime." , StringComparison.Ordinal) || name.StartsWith("timespan." , StringComparison.Ordinal);
+    static readonly (string Name, NameKinds Kinds)[] DateTimeMembers = new[] {
+        "year" , "month" , "day" , "hour" , "minute" , "second" , "millisecond" , "ticks" , "kind" , "dayofweek" , "dayofyear" ,
+        "days" , "hours" , "minutes" , "seconds" , "milliseconds" , "totaldays" , "totalhours" , "totalminutes" , "totalseconds" , "totalmilliseconds"
+    }.Select(n => (n, NameKinds.Constant)).Concat(new[] {
+        "add" , "subtract" , "addyears" , "addmonths" , "adddays" , "addhours" , "addminutes" , "addseconds" , "addmilliseconds" , "addticks" ,
+        "date" , "timeofday" , "tolocal" , "touniversal" , "specifykind" , "tounixtimeseconds" , "tounixtimemilliseconds" , "tostring" ,
+        "negate" , "duration" , "multiply" , "divide"
+    }.Select(n => (n, NameKinds.Function))).ToArray();
 
     //─────────── 출력 ───────────
     //줄 번호: Jyuno 줄(0부터), -1: 대응하는 줄 없음, -2: 함수 머리(오류는 호출한 줄)
@@ -228,7 +247,7 @@ sealed class Emitter
     //운영체제마다 값이 다른 상수 (Jyuno 1.7.1의 path.sep 등): 변환한 머신의 값 대신 실행할때 런타임의 값을 읽음
     static readonly HashSet<string> PlatformConstants = new() { "path.sep" , "path.altsep" , "path.pathsep" , "path.volsep" };
     string const_value(string name , object? value) => PlatformConstants.Contains(name) ? $"{host_ref(name , "holder")}.get()" : literal(value);
-    //파일, 디렉토리, 경로 명령어 (Jyuno 1.7.1, Runtime.AddJyunoCommandType.File): 쓰는 프로그램만 런타임이 등록 (meta.files)
+    //파일, 디렉토리, 경로 명령어 (Jyuno 1.7.1, JyunoCommandSetup.File): 쓰는 프로그램만 런타임이 등록 (meta.files)
     static bool is_file_command(string name) => name.StartsWith("file." , StringComparison.Ordinal) || name.StartsWith("directory." , StringComparison.Ordinal) || name.StartsWith("path." , StringComparison.Ordinal);
 
     string global_value(string name)
@@ -1516,6 +1535,8 @@ sealed class Emitter
         bool uses_files = host_refs.Values.Any(r => is_file_command(r.Name) && globals.ContainsKey(r.Name));
         if (uses_files)
             write(NativeJsCompiler.RuntimeFilesSource.TrimEnd('\n'));
+        if (uses_datetime)
+            write(NativeJsCompiler.RuntimeDateTimeSource.TrimEnd('\n'));
         //구조체 클래스는 실행(run)마다 새로 만들지 않도록 프로그램 함수 밖에 둠 (여러번 실행해도 V8의 인라인 캐시가 같은 모양을 봄)
         foreach (string code in struct_classes())
             write(code);
@@ -1534,6 +1555,8 @@ sealed class Emitter
             write($"  tryRegion: [{string.Join("," , try_regions())}],");
         if (uses_files)
             write("  files: true,");
+        if (uses_datetime)
+            write("  datetime: true,");
         //runtime.exit, runtime.memorylimit (Jyuno 1.8.0의 런타임 명령어): 쓰는 프로그램만 런타임이 등록
         if (host_refs.Values.Any(r => r.Name is "runtime.exit" or "runtime.memorylimit" && globals.ContainsKey(r.Name)))
             write("  runtime: true,");

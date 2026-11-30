@@ -11,6 +11,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Runtime\jyuno-runtime.js" LogicalName="JyunoSdk.NativeJs.jyuno-runtime.js" />
     <EmbeddedResource Include="Runtime\jyuno-runtime-files.js" LogicalName="JyunoSdk.NativeJs.jyuno-runtime-files.js" />
+    <EmbeddedResource Include="Runtime\jyuno-runtime-datetime.js" LogicalName="JyunoSdk.NativeJs.jyuno-runtime-datetime.js" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(JyunoSource)' == ''">

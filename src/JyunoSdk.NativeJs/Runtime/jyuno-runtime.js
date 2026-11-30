@@ -315,8 +315,9 @@ function listText(l) {
     return r;
   } finally { LISTING.delete(l); }
 }
-// StructValue.ToString: 'person { name = Jyunni, rating = 2424 }'
+// StructValue.ToString: 'person { name = Jyunni, rating = 2424 }' (내장 구조체 값은 자기 문자열, Jyuno 1.9.0의 datetime, timespan)
 function structText(v) {
+  if (v.$text !== undefined) return v.$text();
   const props = v.fieldProps();
   if (props.length === 0) return `${v.$name} { }`;
   return `${v.$name} { ${props.map((p) => { const x = v[p]; return `${v.$jn[p]} = ${show(x instanceof JConst ? x.v : x)}`; }).join(', ')} }`;
@@ -1641,7 +1642,7 @@ function addConsole(host, io) {
   let title = 'Jyuno';
   host.set('console.title', { kind: 'var', get: () => title, set: (v) => { const t = textOf(v); if (t === null) throw nullError(); title = t; io.title(t); } });
 }
-// 런타임 명령어 (Jyuno 1.8.0, Runtime.AddJyunoCommandType.Runtime): Native JS에서는 runtime.exit와 runtime.memorylimit만 쓸수 있음 (runtime.load, interpret, runtime.interpreters는 변환할 때 오류)
+// 런타임 명령어 (Jyuno 1.8.0, JyunoCommandSetup.Runtime): Native JS에서는 runtime.exit와 runtime.memorylimit만 쓸수 있음 (runtime.load, interpret, runtime.interpreters는 변환할 때 오류)
 function addRuntime(host, memoryLimit) {
   host.set('runtime.exit', { kind: 'func', fn: (args) => {
     if (args.length > 1) throw new JyunoError('runtime.exit 다음에는 끝낼 때 돌려줄 값 하나만 올수 있습니다.');
@@ -1838,6 +1839,8 @@ function createProgram(factory, meta) {
     if (meta.files && options.files !== false) addFiles(host, options);
     // runtime.exit, runtime.memorylimit (Jyuno 1.8.0): 런타임 명령어를 켜고 변환한 코드가 쓸 때만
     if (meta.runtime) addRuntime(host, memoryLimit);
+    // 시간 명령어 (Jyuno 1.9.0의 datetime, timespan): 변환한 코드가 쓸 때만 (addDateTime은 jyuno-runtime-datetime.js)
+    if (meta.datetime) addDateTime(host);
     // 프로그램이 추가한 함수에는 구조체 값의 복사본을 넘김 (C#의 StructValue와 같음)
     const ownArgs = (fn) => (args) => fn(args.map(own));
     for (const [name, e] of Object.entries(options.host ?? {})) host.set(name, typeof e === 'function' ? { kind: 'func', fn: ownArgs(e) } : e && e.kind === 'func' ? { ...e, fn: ownArgs(e.fn) } : e);

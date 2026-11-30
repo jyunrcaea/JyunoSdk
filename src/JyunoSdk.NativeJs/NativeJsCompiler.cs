@@ -59,6 +59,9 @@ public static class NativeJsCompiler
     public static string RuntimeSource => runtime_source.Value;
     /// <summary>파일, 디렉토리, 경로 명령어(file.*, directory.*, path.*)를 쓰는 프로그램에만 런타임 다음에 포함되는 부분 (0.7.0부터)</summary>
     public static string RuntimeFilesSource => runtime_files_source.Value;
+    static readonly Lazy<string> runtime_datetime_source = new(() => resource("jyuno-runtime-datetime.js"));
+    /// <summary>시간 명령어(datetime, timespan)를 쓰는 프로그램에만 런타임 다음에 포함되는 부분 (0.9.0부터)</summary>
+    public static string RuntimeDateTimeSource => runtime_datetime_source.Value;
 
     static readonly Lazy<IReadOnlyDictionary<string , GlobalName>> default_globals = new(() => {
         Runtime runtime = new();

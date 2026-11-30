@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
-    <Version>0.8.0</Version>
+    <Version>0.9.0</Version>
     <Authors>jyunrcaea</Authors>
     <Company>jyunrcaea</Company>
     <Product>JyunoSdk</Product>

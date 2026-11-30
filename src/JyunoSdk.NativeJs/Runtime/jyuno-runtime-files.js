@@ -6,7 +6,7 @@
 // C#의 System.IO(Path, File, Directory)를 옮긴 것: 경로 계산은 .NET 8의 코드를 그대로 따르고, 파일 작업은 Node.js의 fs(동기 API)로 하며
 // 오류는 .NET과 같은 메시지 ('파일 작업을 하지 못했습니다: ...', Jyuno의 JyunoCommands.io)
 // 리눅스/macOS는 .NET의 Unix 구현과 맞추고, 윈도우는 .NET의 Windows 구현과 비슷하게 맞춤 (오류 메시지 등은 다를수 있음)
-// 변환한 코드가 이 명령어를 쓸 때만 등록함 (meta.files: Runtime.AddJyunoCommandType.File을 포함한 전역 이름으로 변환한 경우)
+// 변환한 코드가 이 명령어를 쓸 때만 등록함 (meta.files: JyunoCommandSetup.File을 넣은 전역 이름으로 변환한 경우)
 const PROC = typeof process === 'object' && process !== null ? process : null;
 function nodeModule(name) {
   try { if (PROC && typeof PROC.getBuiltinModule === 'function') { const m = PROC.getBuiltinModule(name); if (m) return m; } } catch (e) { /* 없음 */ }
