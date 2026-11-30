@@ -1695,6 +1695,7 @@ function typeName(v) {
   if (typeof v === 'string') return 'string';
   if (typeof v === 'boolean') return 'bool';
   if (v instanceof JList) return v.fixed ? `${ELEM_NAME[v.e]}[]` : 'List`1';
+  if (typeof v === 'function') return 'func'; // 함수 값 (Jyuno 1.10.0)
   return 'object';
 }
 

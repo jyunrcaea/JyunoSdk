@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using Jyuno;
 using JyunoSdk.NativeJs;
 
 namespace JyunoSdk.Tests;
@@ -509,6 +511,42 @@ console.writeline (@d.addmonths == @d.addmonths)"),
         Assert.DoesNotContain("$fx" , body);
         Assert.DoesNotContain("$rvm" , body);
         Assert.DoesNotContain("$fvb" , body);
+    }
+
+    [Fact]
+    public void RunApi_HostReceivesFunctionValues()
+    {
+        //호스트 함수는 함수 값을 JS 함수로 받아서 인자를 하나씩 넘겨 부르고, 돌려준 함수 값의 text는 'func 이름', type은 'func'
+        string? node = NativeJsTests.FindNode();
+        if (node is null)
+            return;
+        Runtime runtime = Script.NewRuntime();
+        runtime.AddFunction("host.call2" , args => null);
+        var result = NativeJsCompiler.Compile(Script.Lines(Common + "console.writeline (host.call2 twice 5)\nreturn @twice") ,
+            new NativeJsOptions { Globals = runtime.GetGlobals() });
+        Assert.True(result.Success , string.Join("\n" , result.Errors.Select(e => e.Message)));
+        string file = Path.Combine(Path.GetTempPath() , $"jyuno-nativejs-fv-{Guid.NewGuid():N}.js");
+        File.WriteAllText(file , result.Code);
+        try
+        {
+            string js = "const p = require(process.argv[1]);" +
+                "const r = p.run({ host: { 'host.call2': (a) => a[0](a[0](a[1])) } });" +
+                "process.stdout.write(JSON.stringify([r.status, r.output, r.text, r.type]));";
+            ProcessStartInfo info = new(node) { RedirectStandardOutput = true , RedirectStandardError = true };
+            info.ArgumentList.Add("-e");
+            info.ArgumentList.Add(js);
+            info.ArgumentList.Add(file);
+            using Process process = Process.Start(info)!;
+            var stderr = process.StandardError.ReadToEndAsync();
+            string stdout = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            Assert.True(process.ExitCode == 0 , stderr.Result);
+            Assert.Equal("[\"ok\",\"20\\n\",\"func twice\",\"func\"]" , stdout);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     [Fact]
