@@ -490,14 +490,7 @@ public sealed class JyunoDocument
             if (Options.ReportUndefinedNames)
                 Report(DiagnosticCodes.UndefinedName , DiagnosticSeverity.Warning , $"'{occurrence.Name}'은/는 정의되지 않은 함수/변수입니다." , occurrence.Line , occurrence.Token);
         }
-        foreach (var occurrence in names)
-        {
-            if (occurrence.Role is not OccurrenceRole.Read)
-                continue;
-            bool function = occurrence.Symbol is Symbol symbol ? symbol.IsOnlyFunction : occurrence.Builtin is { IsFunction: true } && !occurrence.IsHostName;
-            if (function)
-                Report(DiagnosticCodes.FunctionAsValue , DiagnosticSeverity.Warning , $"'{occurrence.Name}'은/는 함수이므로 인자 자리에서 값을 읽을수 없습니다. 함수를 호출한 결과를 넘기려면 '({occurrence.Name} ...)'처럼 괄호로 감싸세요." , occurrence.Line , occurrence.Token);
-        }
+        //인자 자리의 함수 이름은 Jyuno 1.10.0부터 함수 값이므로 경고하지 않음 (이전의 JY2002)
         //goto (레이블): 함수(또는 구조체 생성자) 안팎으로 이동할수 없음
         foreach (var line in Lines)
         {

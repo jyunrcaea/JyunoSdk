@@ -193,7 +193,10 @@ public static class Builtins
         {
             string k = kind , made = kind is "array" ? "배열" : "리스트";
             BuiltinParameter c = P("collection" , "array|list");
-            f($"{k}.sort" , "오름차순으로 정렬합니다. 두번째 인자가 참이면 내림차순입니다. 같은 값의 순서는 유지(안정 정렬)하며, 원래 배열/리스트를 바꾸고 그대로 반환합니다." , S("array|list" , c) , S("array|list" , c , P("descending" , "bool")));
+            f($"{k}.sort" , "오름차순으로 정렬합니다. 두번째 인자가 참이면 내림차순입니다. 두번째 인자가 함수 값이라면 비교 함수로 정렬합니다. (Jyuno 1.10.0, 비교 함수는 a가 앞이면 음수/같으면 0/뒤면 양수 또는 a가 앞이면 true를 돌려주고, 세번째 인자가 참이면 내림차순) 같은 값의 순서는 유지(안정 정렬)하며, 원래 배열/리스트를 바꾸고 그대로 반환합니다." ,
+                S("array|list" , c) , S("array|list" , c , P("descending" , "bool")) , S("array|list" , c , P("comparer" , "func" , "인자 두개(a b)를 받는 함수")) , S("array|list" , c , P("comparer" , "func") , P("descending" , "bool")));
+            f($"{k}.map" , "원소마다 함수를 호출한 결과로 새 배열/리스트를 만듭니다. 첫 인자와 같은 종류(배열/리스트)이고, 원소 타입은 결과로 정합니다. (Jyuno 1.10.0)" , S("array|list" , c , P("function" , "func" , "인자 하나를 받는 함수")));
+            f($"{k}.filter" , "함수가 참을 돌려준 원소만으로 같은 종류, 같은 원소 타입의 새 배열/리스트를 만듭니다. (Jyuno 1.10.0)" , S("array|list" , c , P("predicate" , "func" , "인자 하나를 받는 함수")));
             f($"{k}.reverse" , "순서를 뒤집습니다. 원래 배열/리스트를 바꾸고 그대로 반환합니다." , S("array|list" , c));
             f($"{k}.shuffle" , "순서를 무작위로 섞습니다. 원래 배열/리스트를 바꾸고 그대로 반환합니다." , S("array|list" , c));
             f($"{k}.contains" , "값과 같은(equal) 원소가 있으면 true를 반환합니다." , S("bool" , c , P("value" , "any")));

@@ -122,14 +122,14 @@ With `--runtime`, files loaded with `runtime.load "path"` (a single string const
 `jyuno lsp` speaks the [Language Server Protocol](https://microsoft.github.io/language-server-protocol/) over standard I/O. (Trailing arguments such as `--stdio` are ignored.)
 
 ### Features
-- **Diagnostics**: syntax errors (unclosed strings/parentheses, unmatched end/endfunc/endttl/tried, else/catch/break/param placement, func/param/for/local format, operator expressions), undefined names, functions passed as arguments without parentheses, ignored operators/tokens, `goto` jumping into or out of a function, etc.
+- **Diagnostics**: syntax errors (unclosed strings/parentheses, unmatched end/endfunc/endttl/tried, else/catch/break/param placement, func/param/for/local format, operator expressions), undefined names, ignored operators/tokens, `goto` jumping into or out of a function, etc.
 - **Completion**: keywords, block snippets (`if … end`, `func … endfunc`, etc.), variables/functions/parameters visible at the current position, built-in commands (with descriptions)
 - **Hover**: built-in command descriptions, user function signatures, variable kinds (local/parameter/label/constant, etc.), operators (`+`, `&&`, `+=`, etc.)
 - **Signature help**: arguments of built-in and user functions
 - **Go to definition, find references, highlight same name, rename**: follows Jyuno's scope rules (function locals, `local`, `for` loop variables, assigning to outer variables)
 - **Document symbols** (including parameters/locals inside functions), **folding** (blocks), **formatting** (fix indentation)
 - **Semantic tokens** (semantic highlighting): `keyword`, `function`, `variable`, `parameter`, `string`, `number`, `operator`, `label` / modifiers `declaration`, `readonly`, `defaultLibrary`
-- **Quick fixes**: function passed without parentheses `add f 1` → `add (f) 1`, `return add 1 2` → `return (add 1 2)`
+- **Quick fixes**: `return add 1 2` → `return (add 1 2)`
 
 ### Settings
 Configure with the `jyuno` section of `initializationOptions` or `workspace/didChangeConfiguration`.
@@ -170,7 +170,7 @@ vim.lsp.enable('jyuno')
 | JY1007 | Error | Operator expression syntax error (operator without a value, operator function outside a struct or for an operator that can't be redefined, etc., since Jyuno 1.6.0) |
 | JY1008 | Error | Value left over after the expression ended (e.g. `x = 5 -3`, an error when run since Jyuno 1.6.2) |
 | JY2001 | Warning | Undefined function/variable |
-| JY2002 | Warning | Function passed as an argument without parentheses (its value can't be read) |
+| JY2002 | - | No longer reported since 0.10.0 (since Jyuno 1.10.0 a function name in an argument position is a function value; it used to warn about functions passed as arguments without parentheses) |
 | JY2003 | Warning | Token that is ignored and never run |
 | JY2004 | Warning/Error | Missing or more than one value for if/while/repeat/goto/return/ttl/throw |
 | JY2005 | Warning | Command group not provided by the configured program (e.g. file, runtime) |
@@ -187,6 +187,7 @@ Since 0.6.0, JyunoSdk uses Jyuno 1.7.0. Since 0.7.0 (Jyuno 1.7.1), Native JS als
 Since 0.7.0, the file, directory and path commands of Jyuno 1.7.1 (`file.*`, `directory.*`, `path.*`) are translated too, and give the same results as the interpreter in Node.js. (See [below](#files-and-directories-since-070))
 Since 0.8.0, JyunoSdk uses Jyuno 1.8.0. Of the runtime commands, `runtime.exit` and `runtime.memorylimit` are translated. (See [below](#runtime-commands-since-080-1))
 Since 0.9.0, JyunoSdk uses Jyuno 1.9.0. The date/time commands (`datetime`, `timespan`) are translated too. (See [below](#dates-and-times-since-090))
+Since 0.10.0, JyunoSdk uses Jyuno 1.10.1. Function values (function names in argument positions, `@name`, closures, struct method values), comparers for `array.sort`, `array.map` and `array.filter` are translated too. (See [below](#function-values-since-0100))
 ```
 jyuno hello.jyuno --native-js          # creates hello.js
 jyuno hello.jyuno --native-js out.js   # creates out.js
@@ -296,6 +297,26 @@ console.writeline left.totalhours
 - Local time (`'local'`, `tolocal`, `datetime.now`) uses the time zone of the running environment (Node.js, browser). The start and end of daylight saving time and ambiguous times are handled the same as .NET. If the time zone database versions of JS and the operating system differ, old dates whose zone rules changed (usually before 1970) may differ.
 - `datetime.now` and `datetime.utcnow` read only as precisely as the JS clock (microseconds in Node.js, usually 0.1–1 millisecond in browsers).
 - Programs that don't use the date/time commands are translated to exactly the same code as before. If translated without the date/time command group, they are "does not exist" errors, as in the interpreter.
+
+### Function values (since 0.10.0)
+Translates the function values of Jyuno 1.10.0 with the same results as the interpreter. A function name at the head of an expression is called, and in an argument position of a call it is passed as a function value without being called. To get the value at the head of an expression, write `@name`.
+```jyuno
+func by_length
+  param a
+  param b
+  return (length a) - (length b)
+endfunc
+words = list 'banana' 'kiwi' 'apple'
+console.writeline (array.sort words by_length)   ← [kiwi, apple, banana]
+console.writeline (array.map words string.toupper)  ← [KIWI, APPLE, BANANA]
+f = @by_length
+console.writeline (f 'ab' 'c')                    ← 1
+```
+- Function values are plain JS functions. Script functions are closures over the variables where they were made, and struct methods taken out like `@c.inc` are bound to that struct value. Copying a struct value rebinds the function values bound to it (in fields, or in lists in fields) to the copy, and `equal` treats struct methods of the same definition as equal.
+- The same function gives the same function value (`@twice == @twice`), and its string is `func name` or `struct name`.
+- A variable holding a function value is called at the head of an expression (even without arguments), so programs that use function values get a check for functions on each variable read at the head of an expression.
+- **Programs that don't use function values (no function name in an argument position or after `@`) are translated to exactly the same code as before.**
+- Host functions receive function values as JS functions (call them as `(...args) => value`).
 
 ### Library
 ```cs

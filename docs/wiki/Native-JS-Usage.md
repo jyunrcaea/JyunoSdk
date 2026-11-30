@@ -278,3 +278,38 @@ console.writeline (t.tostring 'g')                  ← 1:2:03:04.5
 - 생성, 계산, 서식, 문자열 읽기 약 1,900가지 경우를 12개 시간대(UTC, 서울, 뉴욕, 시드니, 런던, 더블린, 콜카타, 채텀 제도 등)에서 인터프리터와 차등 테스트로 맞췄습니다. (`NativeJsDateTimeTests`)
 - 시간 런타임은 변환한 코드가 `datetime`이나 `timespan` 명령어를 쓸 때만 들어갑니다. 쓰지 않는 프로그램은 전과 같은 코드입니다. 시간 명령어 묶음 없이 변환했다면 인터프리터처럼 "존재하지 않는 함수/변수/명령어" 오류입니다.
 - 알려진 차이(옛 날짜의 시간대, `datetime.now`의 정밀도)는 [[제약과 차이점|Native-JS-Restrictions#그-밖의-알려진-차이]]에 있습니다.
+
+## 10. 함수 값 (0.10.0부터)
+
+Jyuno 1.10.0의 함수 값을 변환합니다. F#처럼 함수 이름은 식 맨 앞(줄 맨 앞, `=` 뒤, 키워드 뒤, 괄호 안의 맨 앞, 연산자의 피연산자)에서는 호출되고, 함수 호출의 인자 자리에서는 호출하지 않은 함수 값으로 넘어갑니다. 식 맨 앞에서 값이 필요하면 `@이름`으로 씁니다.
+
+```jyuno
+func make_adder
+  param n
+  func add_n
+    param x
+    return x + n
+  endfunc
+  return @add_n
+endfunc
+add5 = make_adder 5
+console.writeline (add5 10)                          ← 15
+console.writeline (array.map (array 1 2 3) add5)     ← [6, 7, 8]
+words = list 'banana' 'kiwi' 'apple'
+console.writeline (array.sort words string.compare)  ← [apple, banana, kiwi]
+```
+
+| 무엇 | Native JS에서 |
+| --- | --- |
+| 스크립트 함수, 구조체 생성자 | 그 JS 함수 그대로 (문자열은 `func 이름`, `struct 이름`). 만든 곳의 변수를 붙잡는 클로저 |
+| 내장 함수, 호스트 함수 (`string`, `string.compare`, `console.writeline` 등) | 인자 배열로 부르도록 감싼 함수. 같은 이름은 같은 함수 값 |
+| 구조체 함수 (`@c.inc`, 구조체 안의 `@inc`) | 그 구조체 값에 묶은 함수. 같은 구조체 값의 같은 함수는 같은 함수 값 |
+| 구조체 값 복사 (`d = c`) | 복사하는 구조체 값에 묶인 함수 값(필드, 필드의 리스트에 담은 것)은 복사본에 다시 묶음 |
+| 비교 (`==`, `equal`) | 같은 함수인지. 구조체 값끼리 비교할때 각자에 묶인 함수 값은 같은 정의라면 같음 |
+| `array.sort`의 비교 함수 | 앞이면 음수(같으면 0, 뒤면 양수) 또는 true. 같은 병합 정렬이라 호출 순서와 결과가 같음 |
+| `array.map`, `array.filter` (`list.*`도) | 결과는 같은 종류(배열/리스트). map의 원소 타입은 결과로 정하고, filter는 원래 원소 타입 |
+
+- 함수 값을 담은 변수는 식 맨 앞에서 (인자가 없어도) 호출됩니다. 그래서 함수 값을 쓰는 프로그램에는 식 맨 앞에서 읽는 변수마다 함수인지 확인하는 코드가 들어갑니다.
+- **함수 값을 쓰지 않는 프로그램**(인자 자리나 `@` 뒤에 함수일수 있는 이름이 없는 프로그램)은 전과 똑같은 코드로 변환됩니다.
+- 호스트 함수는 함수 값을 JS 함수로 받고, `fn(a, b)`처럼 인자를 하나씩 넘겨 부릅니다.
+- 인터프리터의 차등 테스트(`NativeJsFunctionValueTests`, Jyuno의 `Differential/funcvalue`)로 출력, 오류 메시지와 줄이 같은지 확인했습니다.
