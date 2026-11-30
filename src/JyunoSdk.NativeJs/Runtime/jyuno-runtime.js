@@ -102,20 +102,54 @@ const EARLY_NULL = new Early(null);
 class JStruct {
   constructor() { memAlloc(96); }
   get typeName() { return this.$name; }
-  fieldProps() { const r = []; for (const p of this.$o) { const v = this[p]; if (v !== U && typeof v !== 'function') r.push(p); } return r; }
+  fieldProps() { const r = []; for (const p of this.$o) { const v = this[p]; if (v !== U && !isMember(v)) r.push(p); } return r; }
   get fieldNames() { return this.fieldProps().map((p) => this.$jn[p]); }
   field(name) { for (const p of this.fieldProps()) if (this.$jn[p] === name) { const v = this[p]; return v instanceof JConst ? v.v : v; } return undefined; }
 }
+// ───────────── 함수 값 (Jyuno 1.10.0) ─────────────
+// 함수 값은 JS 함수: 사용자 함수와 구조체 생성자는 그 함수($fx: 'func 이름', 'struct 이름'), 내장/호스트 함수는 감싼 함수,
+// 구조체 함수는 구조체 값에 묶은 함수 ($self: 묶인 구조체 값, $m: 구조체 함수, 같은 구조체 값의 같은 함수는 같은 함수 값)
+// 구조체 값의 속성 중 $fx가 없는 함수(구조체 함수, datetime의 함수)는 필드가 아님 ($fx가 있다면 필드에 담은 함수 값)
+const isMember = (v) => typeof v === 'function' && v.$fx === undefined;
+const BOUND = new WeakMap();
+function boundMethod(self, m, fx) {
+  let methods = BOUND.get(self);
+  if (methods === undefined) BOUND.set(self, (methods = new Map()));
+  let f = methods.get(m);
+  if (f === undefined) {
+    f = function (...a) { return m.apply(self, a); };
+    f.$self = self; f.$m = m; f.$fx = fx;
+    methods.set(m, f);
+  }
+  return f;
+}
+// 내장/호스트 함수의 함수 값 (같은 함수는 같은 함수 값)
+const BUILTIN_VALUES = new Map(), HOST_VALUES = new WeakMap();
+function builtinValue(name) {
+  let f = BUILTIN_VALUES.get(name);
+  if (f === undefined) { const b = builtins[name]; f = (...a) => b(a); f.$fx = 'func ' + name; BUILTIN_VALUES.set(name, f); }
+  return f;
+}
+function hostValue(fn, name) {
+  let f = HOST_VALUES.get(fn);
+  if (f === undefined) { f = (...a) => fn(a); f.$fx = 'func ' + name; HOST_VALUES.set(fn, f); }
+  return f;
+}
 // 깊은 복사에서 필드 값 하나 (리스트는 새로 만들고, 리스트 안의 구조체 값은 바뀌지 않으므로 공유)
-function copyValue(v, m) {
-  if (typeof v !== 'object' || v === null) return v;
+// from, to: 복사하고 있는 구조체 값과 복사본 (from에 묶인 함수 값은 to에 묶음, Jyuno 1.10.0의 copy_value)
+function copyValue(v, m, from, to) {
+  if (typeof v !== 'object' || v === null) return typeof v === 'function' && from !== undefined && v.$self === from ? boundMethod(to, v.$m, v.$fx) : v;
   if (v instanceof JStruct) return v.$copy(m);
   if (v instanceof JList) {
     const done = m.get(v);
     if (done !== undefined) return done;
     const c = new JList(v.e, v.fixed, v.a.slice());
     m.set(v, c);
-    if (v.e === 'object') for (let i = 0; i < c.a.length; i++) { const x = c.a[i]; if (x instanceof JList) c.a[i] = copyValue(x, m); }
+    if (v.e === 'object') for (let i = 0; i < c.a.length; i++) {
+      const x = c.a[i];
+      if (x instanceof JList) c.a[i] = copyValue(x, m, from, to);
+      else if (typeof x === 'function' && from !== undefined && x.$self === from) c.a[i] = boundMethod(to, x.$m, x.$fx);
+    }
     return c;
   }
   return v;
@@ -290,6 +324,7 @@ function str(v) {
   if (typeof v === 'bigint') return v.toString();
   if (v instanceof JList) return listText(v);
   if (v instanceof JStruct) return structText(v);
+  if (typeof v === 'function') return v.$fx ?? 'func'; // 함수 값 (Jyuno 1.10.0)
   return String(v);
 }
 // Values.Text (Jyuno 1.6.2): 배열/리스트는 [1, 2, 3], 원소의 null은 "null", 자기 자신을 담은 배열/리스트는 [...]
@@ -431,27 +466,32 @@ function sameFields(a, b) {
   if (oa !== b.$o) { // 복사본끼리는 순서 배열을 공유하므로 이름이 같음
     const pa = a.fieldProps();
     if (pa.length !== b.fieldProps().length) return false;
-    for (const p of pa) { const y = b[p]; if (y === U || typeof y === 'function') return false; }
+    for (const p of pa) { const y = b[p]; if (y === U || isMember(y)) return false; }
   }
   for (const p of oa) {
     const x = a[p];
-    if (x === U || typeof x === 'function') continue;
-    if (!fieldSame(x, b[p])) return false;
+    if (x === U || isMember(x)) continue;
+    if (!fieldSame(x, b[p], a, b)) return false;
   }
   return true;
 }
 // 지금 비교하고 있는 배열/리스트 쌍 (자기 자신을 담은 리스트는 이미 비교하고 있는 쌍이라면 같다고 봄, Jyuno 1.6.2)
 const COMPARING = [];
-function fieldSame(x, y) {
+// oa, ob: x와 y를 담고 있는 구조체 값 (그 구조체 값에 묶인 함수 값은 같은 구조체 함수라면 같음, Jyuno 1.10.0)
+function fieldSame(x, y, oa, ob) {
   if (x instanceof JConst) x = x.v;
   if (y instanceof JConst) y = y.v;
+  if (typeof x === 'function' || typeof y === 'function') {
+    const ba = typeof x === 'function' && x.$self === oa, bb = typeof y === 'function' && y.$self === ob;
+    if (ba || bb) return ba && bb && x.$m === y.$m;
+  }
   if (x instanceof JList && y instanceof JList) {
     if (x === y) return true;
     if (x.a.length !== y.a.length) return false;
     for (let k = 0; k < COMPARING.length; k += 2) if (COMPARING[k] === x && COMPARING[k + 1] === y) return true;
     COMPARING.push(x, y);
     try {
-      for (let i = 0; i < x.a.length; i++) if (!fieldSame(x.a[i], y.a[i])) return false;
+      for (let i = 0; i < x.a.length; i++) if (!fieldSame(x.a[i], y.a[i], oa, ob)) return false;
       return true;
     } finally { COMPARING.length -= 2; }
   }
@@ -1091,6 +1131,39 @@ function sortCompare(a, b) {
   const na = ra !== undefined && ra !== ra, nb = rb !== undefined && rb !== rb;
   return na === nb ? 0 : na ? -1 : 1;
 }
+// 비교 함수로 a가 b보다 앞에 와야 하는지 (Jyuno 1.10.0): 앞이면 음수(같으면 0, 뒤면 양수) 또는 true
+function precedes(fn, a, b, name) {
+  const r = fn(a, b);
+  if (r === true || r === false) return r;
+  const o = tryReal(r);
+  if (o !== undefined && o === o) return o < 0;
+  throw err(`${name}: 비교 함수는 숫자(앞이면 음수, 같으면 0, 뒤면 양수) 또는 true/false(앞이면 true)를 돌려줘야 합니다. ('${show(r)}')`);
+}
+// 비교 함수로 하는 안정 정렬 (before(a, b): a가 b보다 앞에 와야 하는지, Jyuno의 merge_sort_by)
+function mergeSortBy(items, buffer, start, end, before) {
+  if (end - start < 2) return;
+  const middle = (start + end) >> 1;
+  mergeSortBy(items, buffer, start, middle, before);
+  mergeSortBy(items, buffer, middle, end, before);
+  if (!before(items[middle], items[middle - 1])) return;
+  for (let i = start; i < end; i++) buffer[i] = items[i];
+  let left = start, right = middle, at = start;
+  while (left < middle && right < end) items[at++] = before(buffer[right], buffer[left]) ? buffer[right++] : buffer[left++];
+  while (left < middle) items[at++] = buffer[left++];
+  while (right < end) items[at++] = buffer[right++];
+}
+// 정렬한 원소를 되돌려 넣음 (비교 함수나 연산자 함수가 도중에 길이를 바꿨다면 오류, Jyuno 1.10.0)
+function writeBack(list, items) {
+  if (list.a.length !== items.length) throw err('정렬하는 동안 배열/리스트의 길이가 바뀌었습니다.');
+  for (let i = 0; i < items.length; i++) list.a[i] = items[i];
+}
+// 함수 값 인자 (array.map, array.filter의 두번째 인자)
+function functionArg(args, i, name) {
+  if (args.length <= i) throw err(`${name}: 함수가 필요합니다.`);
+  const f = args[i];
+  if (typeof f !== 'function') throw err(`${name}: '${show(f)}'은/는 함수가 아닙니다. (함수 이름을 인자로 넘기세요)`);
+  return f;
+}
 // 안정 정렬 (Jyuno와 같은 병합 정렬: 비교 순서가 같아야 비교할수 없는 값의 오류 메시지도 같음)
 function mergeSort(items, buffer, start, end, sign) {
   if (end - start < 2) return;
@@ -1147,11 +1220,34 @@ function addCollectionBuiltins() {
     const f = (n, fn) => { const name = `${kind}.${n}`; builtins[name] = (args) => fn(args, name); };
     f('sort', (args, name) => {
       const list = colTarget(args, name);
-      const sign = args.length > 1 && truthy(args[1]) ? -1 : 1;
       const items = list.a.slice();
-      mergeSort(items, new Array(items.length), 0, items.length, sign);
-      for (let i = 0; i < items.length; i++) list.a[i] = items[i];
+      if (args.length > 1 && typeof args[1] === 'function') {
+        // 비교 함수 (Jyuno 1.10.0, 세번째 인자가 참이라면 내림차순)
+        const cmp = args[1];
+        const before = args.length > 2 && truthy(args[2]) ? (a, b) => precedes(cmp, b, a, name) : (a, b) => precedes(cmp, a, b, name);
+        mergeSortBy(items, new Array(items.length), 0, items.length, before);
+      } else {
+        const sign = args.length > 1 && truthy(args[1]) ? -1 : 1;
+        mergeSort(items, new Array(items.length), 0, items.length, sign);
+      }
+      writeBack(list, items);
       return list;
+    });
+    // 원소마다 함수를 호출한 결과로 새 배열/리스트 (첫 인자와 같은 종류, 원소 타입은 결과로 정함, Jyuno 1.10.0)
+    f('map', (args, name) => {
+      const list = colTarget(args, name);
+      const fn = functionArg(args, 1, name);
+      const items = list.a.slice(), results = new Array(items.length);
+      for (let i = 0; i < items.length; i++) results[i] = fn(items[i]);
+      return list.fixed ? newArray(results) : newList(results);
+    });
+    // 함수가 참을 돌려준 원소만으로 새 배열/리스트 (같은 종류, 같은 원소 타입, Jyuno 1.10.0)
+    f('filter', (args, name) => {
+      const list = colTarget(args, name);
+      const fn = functionArg(args, 1, name);
+      const items = list.a.slice(), results = [];
+      for (const item of items) if (truthy(fn(item))) results.push(item);
+      return createLike(list, results);
     });
     f('reverse', (args, name) => { const list = colTarget(args, name); list.a.reverse(); return list; });
     f('shuffle', (args, name) => {
@@ -1669,12 +1765,21 @@ function helpers(meta) {
     $B: builtins,
     $roots: MEM.roots,
     $temps: MEM.temps,
-    $rv(h, name) { if (typeof h === 'function') noValue(name); return h instanceof JConst ? h.v : h; },
+    // 인자 자리의 이름: 함수라면 함수 값 (Jyuno 1.10.0, 이전에는 오류)
+    $rv(h, name) { return h instanceof JConst ? h.v : h; },
+    // 구조체 값(self)의 멤버: 구조체 함수라면 그 구조체 값에 묶은 함수 값
+    $rvm(self, h, name) {
+      if (typeof h === 'function') return h.$fx === undefined ? boundMethod(self, h, 'func ' + name) : h;
+      return h instanceof JConst ? h.v : h;
+    },
+    $fvb: builtinValue,
+    $fvh: hostValue,
     $chkSet(h, name, v) { if (typeof h === 'function') notVar(name); if (h instanceof JConst) throw E('상수를 변경할수 없습니다.'); return v; },
     $localSet(h, name, v) { if (h === U) return v; if (typeof h === 'function') notVar(name); if (h instanceof JConst) throw E('상수를 변경할수 없습니다.'); return v; },
     $call(h, hasArgs, closed, argsFn) {
       if (typeof h === 'function') return h(...argsFn());
       const v = h instanceof JConst ? h.v : h instanceof HostVar ? h.get() : h;
+      if (typeof v === 'function') return v(...argsFn()); // 함수 값을 담은 변수 (Jyuno 1.10.0)
       if (!hasArgs) return v;
       if (v instanceof JList) {
         const a = argsFn();

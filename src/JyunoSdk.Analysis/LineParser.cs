@@ -44,6 +44,8 @@ sealed class LineParser
 
     bool IsPrefix(int index , char prefix) => index < count && tokens[index].IsPrefix(prefix);
     bool IsName(int index) => index < count && tokens[index].Type is TokenType.Name;
+    //'@' 바로 다음이 이름인지 (@이름, Jyuno 1.10.0부터)
+    bool IsReference(int index) => IsPrefix(index , '@') && IsName(index + 1);
 
     NameOccurrence Name(int index , OccurrenceRole role , Scope? scope = null)
     {
@@ -416,6 +418,12 @@ sealed class LineParser
                 }
                 if (token.IsPrefix(')'))
                     return start;
+                //@이름: 식 맨 앞에서도 호출하지 않고 값을 읽음 (함수라면 함수 값, Jyuno 1.10.0부터)
+                if (IsReference(start))
+                {
+                    Name(start + 1 , OccurrenceRole.Read);
+                    return start + 2;
+                }
                 Report(DiagnosticCodes.Ignored , DiagnosticSeverity.Warning , $"Jyuno에는 '{token.Value}' 연산자가 없습니다. 이 식은 null이 되고, 뒤의 내용은 실행되지 않습니다." , token.Start , tokens[count - 1].End , true);
                 return count;
             case TokenType.Keyword:
@@ -471,6 +479,9 @@ sealed class LineParser
                     }
                     if (token.IsPrefix(')') || token.IsPrefix(':'))
                         return (arguments , i);
+                    //인자 자리의 '@이름'은 '@'가 없을 때와 같은 값 (함수라면 함수 값, Jyuno 1.10.0부터)
+                    if (IsReference(i))
+                        break;
                     Report(DiagnosticCodes.Ignored , DiagnosticSeverity.Warning , $"Jyuno에는 '{token.Value}' 기호를 인자로 쓸수 없으므로 무시됩니다." , token , true);
                     break;
                 case TokenType.Operator:
@@ -493,8 +504,8 @@ sealed class LineParser
             SourceToken token = tokens[i];
             if (token.IsPrefix(')'))
                 return (arguments , i);
-            //그 외의 기호, 키워드, 값 앞에 올수 없는 연산자는 무시
-            if (token.Type is TokenType.Prefix && !token.IsPrefix('('))
+            //그 외의 기호('@이름' 제외), 키워드, 값 앞에 올수 없는 연산자는 무시
+            if (token.Type is TokenType.Prefix && !token.IsPrefix('(') && !IsReference(i))
             {
                 Report(DiagnosticCodes.Ignored , DiagnosticSeverity.Warning , $"Jyuno에는 '{token.Value}' 기호를 인자로 쓸수 없으므로 무시됩니다." , token , true);
                 i++;

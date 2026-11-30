@@ -45,6 +45,11 @@ sealed class Emitter
                 has_ttl |= st is TtlStatement;
                 has_try |= st is TryStatement or ThrowStatement;
             }
+        //함수 값 (Jyuno 1.10.0): 인자 자리나 '@'로 쓴 이름이 함수일수 있는 스크립트만 함수 값을 다루는 코드를 만듦
+        //(함수 값은 이런 이름을 읽어야만 생기므로, 쓰지 않는 스크립트는 이전과 똑같은 코드를 만듦)
+        if (analysis.Root is Block root_block)
+            uses_function_values = all_statements(root_block).SelectMany(statement_expressions).SelectMany(all_expressions)
+                .Any(e => e is VariableExpression v && may_function(v.Name));
         //구조체가 다시 정의한 연산자 (Jyuno 1.6.0): 구조체 생성자에서 'func +' 등으로 정의한 것만 연산자로 쓰임
         foreach (FunctionStatement f in analysis.Functions)
         {
@@ -86,6 +91,52 @@ sealed class Emitter
                     yield return x;
         }
     }
+
+    //─────────── 함수 값 (Jyuno 1.10.0) ───────────
+    //함수 값은 JS 함수 그대로: 사용자 함수와 구조체 생성자는 정의한 함수, 내장/호스트 함수는 런타임이 감싼 함수($fvb, $fvh),
+    //구조체 함수는 구조체 값에 묶은 함수($rvm). 문자열로 바꾼 모양은 함수의 $fx ('func 이름', 'struct 이름')
+    //함수 값을 쓰는 스크립트는 식 맨 앞의 변수 값이 함수라면 호출하고(variable_call), 구조체 값을 복사할때 그 구조체 값에 묶인 함수 값을 다시 묶음
+    readonly bool uses_function_values;
+    bool may_function(string name)
+    {
+        const NameKinds callable_kinds = NameKinds.Function | NameKinds.Struct;
+        if (analysis.Scopes.Any(s => s.Names.TryGetValue(name , out NameKinds kinds) && (kinds & callable_kinds) is not 0))
+            return true;
+        //구조체 값의 멤버 (c.inc), 내장 구조체 값(datetime 등)의 함수
+        int dot = name.LastIndexOf('.');
+        if (dot > 0 && member_kinds.TryGetValue(name[(dot + 1)..] , out NameKinds member) && (member & callable_kinds) is not 0)
+            return true;
+        return globals.TryGetValue(name , out GlobalName? global) && global.Kind is GlobalKind.Function;
+    }
+    static IEnumerable<Expression> statement_expressions(Statement s)
+    {
+        foreach (Expression e in s.Arguments)
+            yield return e;
+        if (s is ExpressionStatement { Expression: Expression expression })
+            yield return expression;
+        if (s is LocalStatement { Value: Expression value })
+            yield return value;
+    }
+    static IEnumerable<Expression> all_expressions(Expression e)
+    {
+        yield return e;
+        IEnumerable<Expression> inner = e switch {
+            CallExpression call => call.Arguments,
+            AssignExpression assign => new[] { assign.Value },
+            CompoundAssignExpression compound => new[] { compound.Value },
+            ParenthesisExpression paren => new[] { paren.Inner },
+            UnclosedParenthesisExpression unclosed => new[] { unclosed.Inner },
+            BinaryExpression binary => new[] { binary.Left , binary.Right },
+            UnaryExpression unary => new[] { unary.Operand },
+            ConditionalExpression conditional => new[] { conditional.Condition , conditional.WhenTrue , conditional.WhenFalse },
+            _ => Array.Empty<Expression>()
+        };
+        foreach (Expression x in inner)
+            foreach (Expression y in all_expressions(x))
+                yield return y;
+    }
+    //함수 값을 받는 내장 함수 (함수 값이 사용자 코드를 실행할수 있음)
+    static readonly HashSet<string> FunctionTaking = new() { "array.sort" , "list.sort" , "array.map" , "list.map" , "array.filter" , "list.filter" };
 
     //구조체 영역 → 그 구조체가 다시 정의한 연산자 기호들, 어느 구조체든 다시 정의한 연산자 기호
     readonly Dictionary<Scope , List<string>> operators = new();
@@ -225,7 +276,7 @@ sealed class Emitter
         //컬렉션 함수 (Jyuno 1.4.1~1.4.2)
         foreach (string kind in new[] { "array" , "list" })
             foreach (string name in new[] { "sort" , "reverse" , "shuffle" , "contains" , "indexof" , "slice" , "join" , "new" ,
-                "copy" , "lastindexof" , "count" , "distinct" , "binary_search" , "fill" , "min" , "max" , "sum" , "range" })
+                "copy" , "lastindexof" , "count" , "distinct" , "binary_search" , "fill" , "min" , "max" , "sum" , "range" , "map" , "filter" })
                 names.Add($"{kind}.{name}");
         foreach (string name in new[] { "push" , "pop" , "insert" , "removeat" , "remove" , "clear" })
             names.Add($"list.{name}");
@@ -254,7 +305,9 @@ sealed class Emitter
     {
         switch (glob(name , out object? value))
         {
-            case G.Builtin or G.Func: return $"$noValue({Quote(name)})";
+            //함수 값 (Jyuno 1.10.0, 이전에는 오류)
+            case G.Builtin: return $"$fvb({Quote(name)})";
+            case G.Func: return $"$fvh({host_ref(name , "fn")}, {Quote(name)})";
             case G.Const: return const_value(name , value);
             case G.Var: return $"{host_ref(name , "var")}.get()";
             default: return $"$unknownVar({Quote(name)})";
@@ -383,7 +436,10 @@ sealed class Emitter
         for (int i = parts.Count - 1 ; i >= 0 ; i--)
         {
             Part p = parts[i];
-            string v = only_var(p.Kinds) ? p.Slot : $"$rv({p.Slot}, {Quote(name)})";
+            //구조체 함수를 값으로 읽으면 그 구조체 값에 묶은 함수 (Jyuno 1.10.0)
+            string v = only_var(p.Kinds) ? p.Slot
+                : p.Self is not null && p.Kinds.HasFlag(NameKinds.Function) ? $"$rvm({p.Self}, {p.Slot}, {Quote(name[(name.LastIndexOf('.') + 1)..])})"
+                : $"$rv({p.Slot}, {Quote(name)})";
             code = code is null ? v : $"({test(p)} ? {v} : {code})";
         }
         return code!;
@@ -484,9 +540,10 @@ sealed class Emitter
     }
     //사용자 코드를 실행할수 있는 식 (구조체 값을 바꿀수 있음): 대입, 내장 함수가 아닌 호출
     //구조체가 연산자를 다시 정의했다면 연산자와 내장 함수도 구조체 함수를 실행할수 있음
+    //함수 값을 쓰는 스크립트에서는 함수를 받는 내장 함수와 호스트 함수도 넘겨받은 함수를 실행할수 있음
     bool effects(Expression e) => e switch {
         AssignExpression or CompoundAssignExpression => true ,
-        CallExpression call => glob(call.Name , out _) switch { G.Func => false , G.Builtin => has_operators , _ => true } || call.Arguments.Any(effects) ,
+        CallExpression call => glob(call.Name , out _) switch { G.Func => uses_function_values , G.Builtin => has_operators || (uses_function_values && FunctionTaking.Contains(call.Name)) , _ => true } || call.Arguments.Any(effects) ,
         ParenthesisExpression p => effects(p.Inner) ,
         UnclosedParenthesisExpression u => effects(u.Inner) ,
         BinaryExpression b => (has_operators && !b.IsShortCircuit) || effects(b.Left) || effects(b.Right) ,
@@ -712,13 +769,22 @@ sealed class Emitter
     }
 
     //변수 값에 대한 호출: 인자가 있으면 배열/리스트의 원소 읽기/쓰기
+    //함수 값을 쓰는 스크립트라면 변수의 값이 함수일 때 호출 (인자가 없어도, Jyuno 1.10.0)
     Code variable_call(Cx cx , Call e , string value)
     {
         if (!e.HasArguments)
-            return new(value);
+        {
+            if (!uses_function_values)
+                return new(value);
+            string v = temp(cx);
+            return new($"(typeof ({v} = {value}) === 'function' ? {v}() : {v})");
+        }
         string t = temp(cx);
+        string call_part = "";
         string list_part = conditional(cx , () => {
             var a = gen_args(cx , e.Arguments);
+            if (uses_function_values)
+                call_part = $"typeof {t} === 'function' ? {t}({string.Join(", " , a)}) : ";
             return a.Count switch {
                 0 => t,
                 1 => $"$lget({t}, {a[0]})",
@@ -727,7 +793,7 @@ sealed class Emitter
             };
         });
         string other = e.Closed ? $"new Early({t})" : t;
-        return new($"(({t} = {value}) instanceof JList ? {list_part} : {other})" , Early: e.Closed);
+        return new($"(({t} = {value}) instanceof JList ? {list_part} : {call_part}{other})" , Early: e.Closed);
     }
 
     Code gen_call(Cx cx , Call e)
@@ -1112,6 +1178,9 @@ sealed class Emitter
                     output = saved;
                     emit($"{order}{function_slot} = $m{s.Line};" , s.Line);
                 }
+                //함수 값을 문자열로 바꾼 모양 (구조체 함수는 구조체 값에 묶을 때 $rvm이 붙임)
+                else if (uses_function_values)
+                    emit($"{function_slot}.$fx = {Quote("func " + function.Name)};" , s.Line);
                 return;
             }
             case GotoStatement g:
@@ -1364,6 +1433,9 @@ sealed class Emitter
             struct_body(cx , structure , "if ($depth >= 200) $tooDeep(); $depth++;" , false , ";");
         }
         emit("})();" , structure.EndLine);
+        //함수 값을 문자열로 바꾼 모양 (구조체 생성자 안에서는 구조체를 정의할수 없으므로 생성자는 구조체 함수가 아님)
+        if (uses_function_values)
+            emit($"{ctor_slot}.$fx = {Quote("struct " + structure.Name)};" , structure.EndLine);
         output.InsertRange(methods_at , pending_methods.Pop());
     }
     //구조체 생성자 본문 (머리의 호출 깊이 검사부터 닫는 괄호까지)
@@ -1404,7 +1476,11 @@ sealed class Emitter
             var props = fields.Concat(operator_props(inner)).ToList();
             yield return $"class {t} extends JStruct {{ constructor({string.Join(", " , props.Prepend("o"))}) {{ super(); this.$o = o;{string.Concat(props.Select(p => $" this.{p} = {p};"))} }} }}";
             yield return $"{t}.prototype.$name = {Quote(f.Name!)}; {t}.prototype.$line = {f.Line}; {t}.prototype.$jn = {{ {string.Join(", " , inner.NameOrder.Select(n => $"{prop(n)}: {Quote(n)}"))} }};";
-            yield return $"{t}.prototype.$copy = function (m) {{ return new {t}({string.Join(", " , props.Select(p => $"copyValue(this.{p}, m)").Prepend("this.$o"))}); }};";
+            //함수 값을 쓰는 스크립트: 복사하는 구조체 값에 묶인 함수 값(필드에 담은 '@inc' 등)은 복사본에 묶음 (Jyuno 1.10.0)
+            if (uses_function_values)
+                yield return $"{t}.prototype.$copy = function (m) {{ const c = new {t}({string.Join(", " , props.Select(_ => "U").Prepend("this.$o"))});{string.Concat(props.Select(p => $" c.{p} = copyValue(this.{p}, m, this, c);"))} return c; }};";
+            else
+                yield return $"{t}.prototype.$copy = function (m) {{ return new {t}({string.Join(", " , props.Select(p => $"copyValue(this.{p}, m)").Prepend("this.$o"))}); }};";
             yield return $"{t}.prototype.$same = function (b) {{ return sameFields(this, b); }};";
         }
     }
@@ -1485,6 +1561,8 @@ sealed class Emitter
         };
         if (options.MemoryGuard)
             head.Add("const { $roots, $temps } = $X;");
+        if (uses_function_values)
+            head.Add("const { $fvb, $fvh, $rvm } = $X;");
         foreach (var r in host_refs.Values)
             head.Add($"const {r.Var} = $H.{r.What}({Quote(r.Name)});");
         if (has_structs)

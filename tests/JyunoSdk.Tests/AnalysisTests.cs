@@ -287,13 +287,27 @@ console.writeline (equal p q) (string q)") },
     [Fact]
     public void FunctionUsedAsValue()
     {
-        var document = Parse("func f" , "return 1" , "endfunc" , "x = add f 1" , "return add 1 2" , "y = add (f) 1" , "return 1 2");
-        var warnings = document.Diagnostics.Where(d => d.Code == DiagnosticCodes.FunctionAsValue).ToList();
-        Assert.Equal(new[] { 3 } , warnings.Select(d => d.Line));
+        //Jyuno 1.10.0부터 인자 자리의 함수 이름은 함수 값 (이전에는 JY2002 경고)
+        var document = Parse("func f" , "return 1" , "endfunc" , "x = add f 1" , "return add 1 2" , "y = add (f) 1" , "return 1 2" , "l = list f console.writeline");
+        Assert.DoesNotContain(document.Diagnostics , d => d.Code == DiagnosticCodes.FunctionAsValue);
         //return add 1 2: 키워드 인자도 식이므로 add를 호출 (Jyuno 1.6.0부터)
         Assert.DoesNotContain(document.Diagnostics , d => d.Line == 4);
         //return 1 2: 첫 값만 사용됨
         Assert.Contains(document.Diagnostics , d => d.Code == DiagnosticCodes.KeywordArguments && d.Line == 6);
+        Assert.DoesNotContain(document.Diagnostics , d => d.Line == 7);
+    }
+
+    [Fact]
+    public void AtName_ReadsValue()
+    {
+        //@이름 (Jyuno 1.10.0): 식 맨 앞, 인자 자리, 키워드 다음, 괄호 안, 연산자의 피연산자 어디서든 값
+        var document = Parse("func f" , "return 1" , "endfunc" , "g = @f" , "h = list @f @g" , "if @f == @g" , "end" , "return @f" , "x = (@f != @g) && !@h" , "y = add (@g) 1");
+        Assert.Empty(document.Diagnostics);
+        //'@' 다음에 이름이 없다면 지금까지처럼 무시되는 기호
+        Assert.Contains(Parse("x = @ 1").Diagnostics , d => d.Code == DiagnosticCodes.Ignored);
+        Assert.Contains(Parse("x = list @ 1").Diagnostics , d => d.Code == DiagnosticCodes.Ignored);
+        //@이름 뒤에 남은 인자는 지금까지처럼 남은 토큰
+        Assert.Contains(Parse("func f" , "endfunc" , "x = @f 3").Diagnostics , d => d.Code == DiagnosticCodes.TrailingTokens);
     }
 
     [Fact]

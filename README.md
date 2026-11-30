@@ -120,14 +120,14 @@ palindrome.jyuno:6:21: warning JY2001: 'text.at'은/는 정의되지 않은 함�
 `jyuno lsp`는 표준 입출력으로 [Language Server Protocol](https://microsoft.github.io/language-server-protocol/)을 주고받습니다. (`--stdio` 등 뒤에 붙는 인자는 무시합니다)
 
 ### 제공하는 기능
-- **진단**: 문법 오류(닫히지 않은 문자열/괄호, end/endfunc/endttl/tried 짝, else/catch/break/param 위치, func/param/for/local 형식, 연산자 식), 정의되지 않은 이름, 괄호 없이 인자로 넘긴 함수, 무시되는 연산자/토큰, `goto`로 함수 안팎 이동 등
+- **진단**: 문법 오류(닫히지 않은 문자열/괄호, end/endfunc/endttl/tried 짝, else/catch/break/param 위치, func/param/for/local 형식, 연산자 식), 정의되지 않은 이름, 무시되는 연산자/토큰, `goto`로 함수 안팎 이동 등
 - **자동 완성**: 키워드, 블록 스니펫(`if … end`, `func … endfunc` 등), 지금 위치에서 보이는 변수/함수/파라미터, 내장 명령어(설명 포함)
 - **hover**: 내장 명령어 설명, 사용자 함수 시그니처, 변수 종류(지역/파라미터/레이블/상수 등), 연산자(`+`, `&&`, `+=` 등) 설명
 - **시그니처 도움말**: 내장 함수와 사용자 함수의 인자
 - **정의로 이동, 참조 찾기, 같은 이름 강조, 이름 바꾸기**: Jyuno의 영역 규칙(함수 지역 변수, `local`, `for` 반복 변수, 바깥 변수 대입)을 따름
 - **문서 심볼**(함수 안의 파라미터/지역 변수 포함), **접기**(블록), **포맷팅**(들여쓰기 정리)
 - **의미 토큰**(semantic highlighting): `keyword`, `function`, `variable`, `parameter`, `string`, `number`, `operator`, `label` / 수식자 `declaration`, `readonly`, `defaultLibrary`
-- **빠른 수정**: 괄호 없이 넘긴 함수 `add f 1` → `add (f) 1`, `return add 1 2` → `return (add 1 2)`
+- **빠른 수정**: `return add 1 2` → `return (add 1 2)`
 
 ### 설정
 `initializationOptions` 또는 `workspace/didChangeConfiguration`의 `jyuno` 항목으로 설정합니다.
@@ -168,7 +168,7 @@ vim.lsp.enable('jyuno')
 | JY1007 | 오류 | 연산자 식 문법 오류 (값이 없는 연산자, 구조체 밖이나 다시 정의할수 없는 연산자 함수 등, Jyuno 1.6.0부터) |
 | JY1008 | 오류 | 식이 끝난 뒤에 남은 값 (예: `x = 5 -3`, Jyuno 1.6.2부터 실행하면 오류) |
 | JY2001 | 경고 | 정의되지 않은 함수/변수 |
-| JY2002 | 경고 | 함수를 괄호 없이 인자로 넘김 (값을 읽을수 없음) |
+| JY2002 | - | 0.10.0부터 보고하지 않음 (Jyuno 1.10.0부터 인자 자리의 함수 이름은 함수 값. 이전에는 괄호 없이 인자로 넘긴 함수를 경고) |
 | JY2003 | 경고 | 실행되지 않고 무시되는 토큰 |
 | JY2004 | 경고/오류 | if/while/repeat/goto/return/ttl/throw의 값이 없거나 둘 이상 |
 | JY2005 | 경고 | 설정된 프로그램이 제공하지 않는 명령어 묶음 (예: file, runtime) |
@@ -185,6 +185,7 @@ Jyuno 코드를 JavaScript로 변환합니다. 만들어진 파일에는 Jyuno �
 0.7.0부터 Jyuno 1.7.1의 파일, 디렉토리, 경로 명령어(`file.*`, `directory.*`, `path.*`)도 변환합니다. Node.js에서 인터프리터와 같은 결과를 냅니다. ([아래](#파일과-디렉토리-070부터))
 0.8.0부터 Jyuno 1.8.0을 사용합니다. 런타임 명령어 중 `runtime.exit`와 `runtime.memorylimit`을 변환합니다. ([아래](#런타임-명령어-080부터-1))
 0.9.0부터 Jyuno 1.9.0을 사용합니다. 시간 명령어(`datetime`, `timespan`)도 변환합니다. ([아래](#날짜와-시간-090부터))
+0.10.0부터 Jyuno 1.10.1을 사용합니다. 함수 값(인자 자리의 함수 이름, `@이름`, 클로저, 구조체 함수 값)과 `array.sort`의 비교 함수, `array.map`, `array.filter`도 변환합니다. ([아래](#함수-값-0100부터))
 ```
 jyuno hello.jyuno --native-js          # hello.js 생성
 jyuno hello.jyuno --native-js out.js   # out.js 생성
@@ -294,6 +295,26 @@ console.writeline left.totalhours
 - 지역 시간(`'local'`, `tolocal`, `datetime.now`)은 실행하는 환경(Node.js, 브라우저)의 시간대를 씁니다. 서머타임이 시작하고 끝나는 시각, 두번 있는 시각의 처리도 .NET과 같습니다. JS와 운영체제의 시간대 데이터베이스 판이 다르면, 시간대 규칙이 바뀐 옛 날짜(대개 1970년 전)는 다를수 있습니다.
 - `datetime.now`, `datetime.utcnow`는 JS 시계의 정밀도(Node.js는 마이크로초, 브라우저는 보통 0.1~1밀리초)까지만 읽습니다.
 - 시간 명령어를 쓰지 않는 프로그램은 전과 똑같은 코드로 변환됩니다. 시간 명령어 묶음 없이 변환했다면 인터프리터처럼 "존재하지 않는 함수/변수/명령어" 오류입니다.
+
+### 함수 값 (0.10.0부터)
+Jyuno 1.10.0의 함수 값을 인터프리터와 같은 결과로 변환합니다. 함수 이름은 식 맨 앞에서는 호출되고, 함수 호출의 인자 자리에서는 호출하지 않은 함수 값으로 넘어갑니다. 식 맨 앞에서 값이 필요하면 `@이름`으로 씁니다.
+```jyuno
+func by_length
+  param a
+  param b
+  return (length a) - (length b)
+endfunc
+words = list 'banana' 'kiwi' 'apple'
+console.writeline (array.sort words by_length)   ← [kiwi, apple, banana]
+console.writeline (array.map words string.toupper)  ← [KIWI, APPLE, BANANA]
+f = @by_length
+console.writeline (f 'ab' 'c')                    ← 1
+```
+- 함수 값은 JS 함수 그대로입니다. 스크립트 함수는 만든 곳의 변수를 붙잡는 클로저이고, `@c.inc`처럼 꺼낸 구조체 함수는 그 구조체 값에 묶입니다. 구조체 값을 복사하면 그 구조체 값에 묶인 함수 값(필드, 필드의 리스트에 담은 것)도 복사본에 다시 묶이고, `equal`은 같은 정의의 구조체 함수라면 같다고 봅니다.
+- 같은 함수는 같은 함수 값(`@twice == @twice`)이고, 문자열로 바꾸면 `func 이름`, `struct 이름`입니다.
+- 함수 값을 담은 변수는 식 맨 앞에서 (인자가 없어도) 호출됩니다. 그래서 함수 값을 쓰는 프로그램은 식 맨 앞에서 읽는 변수마다 함수인지 확인하는 코드가 들어갑니다.
+- **함수 값을 쓰지 않는 프로그램(인자 자리나 `@`에 함수 이름이 없는 프로그램)은 전과 똑같은 코드로 변환됩니다.**
+- 호스트 함수는 함수 값을 JS 함수로 받습니다. (`(...args) => 값`으로 호출)
 
 ### 라이브러리
 ```cs

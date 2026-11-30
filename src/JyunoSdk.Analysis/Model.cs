@@ -31,7 +31,7 @@ public static class DiagnosticCodes
     public const string TrailingTokens = "JY1008";
     /// <summary>정의되지 않은 이름</summary>
     public const string UndefinedName = "JY2001";
-    /// <summary>함수를 괄호 없이 인자로 사용 (값을 읽을수 없음)</summary>
+    /// <summary>함수를 괄호 없이 인자로 사용 (값을 읽을수 없음). Jyuno 1.10.0부터 인자 자리의 함수 이름은 함수 값이므로 더 이상 보고하지 않음 (빠른 수정은 남아 있음)</summary>
     public const string FunctionAsValue = "JY2002";
     /// <summary>실행되지 않고 무시되는 토큰</summary>
     public const string Ignored = "JY2003";
