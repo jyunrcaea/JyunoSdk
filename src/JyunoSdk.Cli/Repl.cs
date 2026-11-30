@@ -24,7 +24,7 @@ public sealed class Repl
         this.input = input ?? Console.In;
         this.output = output ?? Console.Out;
         this.color = color ?? (input is null && output is null && !Console.IsOutputRedirected);
-        Runtime = new(Runtime.AddJyunoCommandType.All);
+        Runtime = CommandGroups.All.CreateRuntime();
         Interpreter = Runtime.Create();
 
         Runtime.AddFunction("exit" , _ => {

@@ -276,7 +276,7 @@ public sealed partial class JyunoLanguageServer
 
     /// <summary>
     /// 설정 읽기 (initializationOptions 또는 workspace/didChangeConfiguration의 jyuno 항목)
-    /// <code>{ "commands": ["console", "math", "file", "runtime"] | "default" | "all", "hostNames": ["myFunc"], "undefinedNames": true }</code>
+    /// <code>{ "commands": ["console", "math", "datetime", "file", "runtime"] | "default" | "all", "hostNames": ["myFunc"], "undefinedNames": true }</code>
     /// </summary>
     public static AnalyzerOptions ReadOptions(JsonObject settings , AnalyzerOptions current)
     {
@@ -299,6 +299,7 @@ public sealed partial class JyunoLanguageServer
                         "math" => CommandGroups.Math,
                         "file" => CommandGroups.File,
                         "runtime" => CommandGroups.Runtime,
+                        "datetime" => CommandGroups.DateTime,
                         "all" => CommandGroups.All,
                         "default" => CommandGroups.Default,
                         _ => CommandGroups.Essential

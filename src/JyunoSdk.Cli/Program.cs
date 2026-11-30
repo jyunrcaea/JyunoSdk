@@ -26,7 +26,7 @@ public static class Program
 옵션:
   --file, -file                  파일/디렉터리/경로를 다루는 명령어(file.*, directory.*, path.*)를 허용합니다.
   --runtime                      다른 스크립트 파일 불러오기와 새 인터프리터(runtime.*, interpret)를 허용합니다. (Jyuno 1.8.0부터)
-  --commands <묶음,...>          사용할 명령어 묶음 (console, math, file, runtime, default, all)
+  --commands <묶음,...>          사용할 명령어 묶음 (console, math, datetime, file, runtime, default, all)
   --host <이름,...>              (check) 프로그램이 따로 제공하는 함수/변수 이름
   --optimize, -O                 (실행) 실험적 최적화(탈출 분석, 인라이닝)를 켭니다. (Jyuno 1.5.2부터)
   --native-js [출력 파일]        Native JS로 변환해서 저장합니다. (node 출력파일.js 로 실행)
@@ -115,6 +115,7 @@ public static class Program
                             "math" => CommandGroups.Math,
                             "file" => CommandGroups.File,
                             "runtime" => CommandGroups.Runtime,
+                            "datetime" => CommandGroups.DateTime,
                             "default" => CommandGroups.Default,
                             "all" => CommandGroups.All,
                             "essential" or "none" => CommandGroups.Essential,
@@ -155,8 +156,6 @@ public static class Program
 
     static bool is_js(string path) => Path.GetExtension(path).ToLowerInvariant() is ".js" or ".mjs" or ".cjs";
 
-    static Runtime.AddJyunoCommandType ToRuntime(CommandGroups groups) => (Runtime.AddJyunoCommandType)(int)groups;
-
     static int RunFile(string[] args)
     {
         var parsed = Parse(args , CommandGroups.Default);
@@ -168,7 +167,7 @@ public static class Program
             Console.Error.WriteLine($"'{path}' 파일이 존재하지 않습니다.");
             return 1;
         }
-        Runtime runtime = new(ToRuntime(parsed.Commands));
+        Runtime runtime = parsed.Commands.CreateRuntime();
         if (parsed.NativeJs)
             return ExportNativeJs(path , parsed.NativeJsOutput ?? Path.ChangeExtension(path , ".js") , runtime , parsed.MemoryGuard);
         using Interpreter interpreter = runtime.Create(File.ReadAllLines(path));

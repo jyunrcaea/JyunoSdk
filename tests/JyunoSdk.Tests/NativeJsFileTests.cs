@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using Jyuno;
+using JyunoSdk.Analysis;
 using JyunoSdk.NativeJs;
 
 namespace JyunoSdk.Tests;
@@ -214,7 +215,7 @@ public class NativeJsFileTests
             Directory.SetCurrentDirectory(root);
             try
             {
-                using Interpreter interpreter = new Runtime(Runtime.AddJyunoCommandType.All).Create(lines);
+                using Interpreter interpreter = Script.NewRuntime(CommandGroups.All).Create(lines);
                 interpreter.Run();
             }
             catch (JyunoException e)
@@ -232,7 +233,7 @@ public class NativeJsFileTests
             //Native JS (같은 파일들을 다시 만들어서)
             Directory.CreateDirectory(root);
             SetUp(root);
-            var result = NativeJsCompiler.Compile(lines , new NativeJsOptions { Globals = new Runtime(Runtime.AddJyunoCommandType.All).GetGlobals() , Name = name + ".jyuno" });
+            var result = NativeJsCompiler.Compile(lines , new NativeJsOptions { Globals = Script.NewRuntime(CommandGroups.All).GetGlobals() , Name = name + ".jyuno" });
             Assert.True(result.Success , string.Join("\n" , result.Errors.Select(e => e.Message)));
             File.WriteAllText(script , result.Code);
             ProcessStartInfo info = new(node) { RedirectStandardOutput = true , RedirectStandardError = true , WorkingDirectory = root };
@@ -267,7 +268,7 @@ public class NativeJsFileTests
     [Fact]
     public void FileRuntimeIsIncludedOnlyWhenUsed()
     {
-        var all = new Runtime(Runtime.AddJyunoCommandType.All).GetGlobals();
+        var all = Script.NewRuntime(CommandGroups.All).GetGlobals();
         //파일 명령어를 쓰지 않으면 파일 런타임이 없음 (전과 같은 코드)
         string plain = Body(NativeJsCompiler.Compile(new[] { "console.writeline (add 1 2)" } , new NativeJsOptions { Globals = all }));
         Assert.DoesNotContain("function addFiles" , plain);
@@ -284,7 +285,7 @@ public class NativeJsFileTests
     public void PathSeparatorsAreReadAtRunTime()
     {
         //path.sep 등은 변환한 머신의 값을 넣지 않고 실행하는 운영체제의 값을 읽음
-        string code = Body(NativeJsCompiler.Compile(new[] { "console.writeline path.sep" , "x = path.combine 'a' path.sep" } , new NativeJsOptions { Globals = new Runtime(Runtime.AddJyunoCommandType.All).GetGlobals() }));
+        string code = Body(NativeJsCompiler.Compile(new[] { "console.writeline path.sep" , "x = path.combine 'a' path.sep" } , new NativeJsOptions { Globals = Script.NewRuntime(CommandGroups.All).GetGlobals() }));
         Assert.Contains("$H.holder(\"path.sep\")" , code);
     }
 
@@ -298,7 +299,7 @@ public class NativeJsFileTests
             "console.writeline (path.full 'a')" , "console.writeline (path.combine 'x' 'y')" , "console.writeline path.sep" , "console.writeline (path.relative 'C:\\\\work\\\\b' 'c:\\\\WORK\\\\c')" ,
             "console.writeline (file.exist 'a')" , "file.write 'a' 'b'"
         };
-        var result = NativeJsCompiler.Compile(lines , new NativeJsOptions { Globals = new Runtime(Runtime.AddJyunoCommandType.All).GetGlobals() });
+        var result = NativeJsCompiler.Compile(lines , new NativeJsOptions { Globals = Script.NewRuntime(CommandGroups.All).GetGlobals() });
         Assert.True(result.Success);
         string file = Path.Combine(Path.GetTempPath() , $"jyuno-nativejs-files-options-{Guid.NewGuid():N}.js");
         File.WriteAllText(file , result.Code);

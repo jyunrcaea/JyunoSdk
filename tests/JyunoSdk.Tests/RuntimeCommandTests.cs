@@ -30,9 +30,9 @@ public class RuntimeCommandTests
         Assert.Contains("런타임 명령어를 켠 프로그램에서만" , Builtins.All["interpret"].ToMarkdown());
         Assert.DoesNotContain(Builtins.In(CommandGroups.Default) , b => b.Name is "runtime.load");
         Assert.Contains(Builtins.In(CommandGroups.All) , b => b.Name is "runtime.load");
-        //CommandGroups는 Jyuno의 AddJyunoCommandType과 같은 값
-        Assert.Equal((int)Runtime.AddJyunoCommandType.Runtime , (int)CommandGroups.Runtime);
-        Assert.Equal((int)Runtime.AddJyunoCommandType.All , (int)CommandGroups.All);
+        //CommandGroups는 Jyuno의 명령어 묶음 (JyunoCommandSetup)
+        Assert.Equal(new[] { JyunoCommandSetup.Runtime } , CommandGroups.Runtime.ToSetups());
+        Assert.Equal(JyunoCommandSetup.All.Setups.Count , CommandGroups.All.ToSetups().Count());
     }
 
     [Fact]
@@ -161,7 +161,7 @@ public class RuntimeCommandTests
 
     //─────────── Native JS ───────────
 
-    static readonly IReadOnlyDictionary<string , Jyuno.Analysis.GlobalName> runtime_globals = new Runtime(Runtime.AddJyunoCommandType.Default | Runtime.AddJyunoCommandType.Runtime).GetGlobals();
+    static readonly IReadOnlyDictionary<string , Jyuno.Analysis.GlobalName> runtime_globals = (CommandGroups.Default | CommandGroups.Runtime).CreateRuntime().GetGlobals();
     const long JsMemoryLimit = 256L * 1024 * 1024;
 
     public static IEnumerable<object[]> ExitPrograms() => new[] {
@@ -235,7 +235,7 @@ runtime.exit 6") },
         object? value;
         try
         {
-            using Interpreter interpreter = new Runtime(Runtime.AddJyunoCommandType.Default | Runtime.AddJyunoCommandType.Runtime).Create(lines);
+            using Interpreter interpreter = (CommandGroups.Default | CommandGroups.Runtime).CreateRuntime().Create(lines);
             interpreter.MemoryLimit = JsMemoryLimit;
             value = interpreter.Run();
         }

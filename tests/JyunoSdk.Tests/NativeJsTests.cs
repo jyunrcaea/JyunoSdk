@@ -58,7 +58,7 @@ public class NativeJsTests
     public void UsesProvidedGlobals()
     {
         //프로그램이 추가한 함수도 내장 함수처럼 재정의할수 없음
-        Runtime runtime = new();
+        Runtime runtime = Script.NewRuntime();
         runtime.AddFunction("hostfn" , args => 1L);
         var result = NativeJsCompiler.Compile(new[] { "hostfn = 3" } , new NativeJsOptions { Globals = runtime.GetGlobals() });
         Assert.False(result.Success);
@@ -233,7 +233,7 @@ console.writeline (div x 0)") },
         Console.SetOut(expected);
         try
         {
-            using Interpreter interpreter = new Runtime().Create(lines);
+            using Interpreter interpreter = Script.NewRuntime().Create(lines);
             interpreter.Run();
         }
         catch (JyunoException e)
@@ -283,7 +283,7 @@ console.writeline (div x 0)") },
         string? node = FindNode();
         if (node is null)
             return;
-        Runtime runtime = new();
+        Runtime runtime = Script.NewRuntime();
         runtime.AddFunction("text.upper" , args => args[0]?.ToString()?.ToUpperInvariant());
         var result = NativeJsCompiler.Compile(new[] { "name = console.readline", "console.writeline (text.upper name)", "return (add 40 2)" } , new NativeJsOptions { Globals = runtime.GetGlobals() });
         Assert.True(result.Success);

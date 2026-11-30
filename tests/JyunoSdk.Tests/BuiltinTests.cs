@@ -16,7 +16,7 @@ public class BuiltinTests
     [Fact]
     public void EveryDocumentedNameExistsInJyuno()
     {
-        Runtime runtime = new(Runtime.AddJyunoCommandType.All);
+        Runtime runtime = CommandGroups.All.CreateRuntime();
         using var interpreter = runtime.Create();
         foreach (string name in Builtins.DocumentedNames)
         {
