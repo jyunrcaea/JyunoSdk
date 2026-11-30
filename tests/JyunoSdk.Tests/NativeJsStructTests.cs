@@ -963,7 +963,7 @@ console.writeline (string h1)")
         string? node = NativeJsTests.FindNode();
         if (node is null)
             return;
-        Jyuno.Runtime runtime = new();
+        Jyuno.Runtime runtime = Script.NewRuntime();
         runtime.AddFunction("inspect" , args => null);
         var result = JyunoSdk.NativeJs.NativeJsCompiler.Compile(new[] { "struct point" , "  param x" , "  param y" , "endstruct" , "p = point 1 2" , "console.writeline (inspect p)" , "console.writeline p.x" } , new JyunoSdk.NativeJs.NativeJsOptions { Globals = runtime.GetGlobals() });
         Assert.True(result.Success);

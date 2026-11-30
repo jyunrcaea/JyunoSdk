@@ -9,7 +9,7 @@ namespace JyunoSdk.NativeJs;
 /// <summary>Native JS 변환 옵션</summary>
 public sealed class NativeJsOptions
 {
-    /// <summary>전역 이름 (기본: 콘솔과 수학 명령어를 포함한 Jyuno 런타임). 프로그램이 추가한 함수/변수가 있다면 그 런타임의 GetGlobals()</summary>
+    /// <summary>전역 이름 (기본: 콘솔, 수학, 시간 명령어를 포함한 Jyuno 런타임, JyunoCommandSetup.Default). 프로그램이 추가한 함수/변수가 있다면 그 런타임의 GetGlobals()</summary>
     public IReadOnlyDictionary<string , GlobalName>? Globals { get; init; }
     /// <summary>실행할때 변수 대입을 막음 (Interpreter.BlockSubstitute)</summary>
     public bool BlockSubstitute { get; init; }
@@ -59,9 +59,16 @@ public static class NativeJsCompiler
     public static string RuntimeSource => runtime_source.Value;
     /// <summary>파일, 디렉토리, 경로 명령어(file.*, directory.*, path.*)를 쓰는 프로그램에만 런타임 다음에 포함되는 부분 (0.7.0부터)</summary>
     public static string RuntimeFilesSource => runtime_files_source.Value;
+    static readonly Lazy<string> runtime_datetime_source = new(() => resource("jyuno-runtime-datetime.js"));
+    /// <summary>시간 명령어(datetime, timespan)를 쓰는 프로그램에만 런타임 다음에 포함되는 부분 (0.9.0부터)</summary>
+    public static string RuntimeDateTimeSource => runtime_datetime_source.Value;
 
-    static readonly Lazy<IReadOnlyDictionary<string , GlobalName>> default_globals = new(() => new Runtime(Runtime.AddJyunoCommandType.Default).GetGlobals());
-    /// <summary>콘솔과 수학 명령어를 포함한 기본 전역 이름</summary>
+    static readonly Lazy<IReadOnlyDictionary<string , GlobalName>> default_globals = new(() => {
+        Runtime runtime = new();
+        runtime.AddCommands(JyunoCommandSetup.Default);
+        return runtime.GetGlobals();
+    });
+    /// <summary>콘솔, 수학, 시간 명령어를 포함한 기본 전역 이름 (Jyuno의 JyunoCommandSetup.Default)</summary>
     public static IReadOnlyDictionary<string , GlobalName> DefaultGlobals => default_globals.Value;
 
     /// <summary>코드를 변환합니다. (줄바꿈은 \n 또는 \r\n)</summary>

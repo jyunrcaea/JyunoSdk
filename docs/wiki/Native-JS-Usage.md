@@ -141,9 +141,11 @@ dotnet add package JyunoSdk.NativeJs
 ```
 
 ```cs
+using Jyuno;
 using JyunoSdk.NativeJs;
 
-var runtime = new Jyuno.Runtime();
+var runtime = new Runtime();
+runtime.AddCommands(JyunoCommandSetup.Default);   // Jyuno 1.9.0부터 new Runtime()에는 필수 명령어만 있음 (Default: 콘솔, 수학, 시간)
 runtime.AddFunction("text.upper", args => args[0]?.ToString()?.ToUpperInvariant());
 
 var result = NativeJsCompiler.Compile(File.ReadAllText("hello.jyuno"), new NativeJsOptions {
@@ -161,7 +163,7 @@ else
 | API | 설명 |
 | --- | --- |
 | `NativeJsCompiler.Compile(string 또는 IReadOnlyList<string>, NativeJsOptions?)` | 변환. 코드를 실행하지 않음 |
-| `NativeJsOptions.Globals` | 전역 이름 (기본: 콘솔·수학 명령어를 포함한 `Runtime`의 `GetGlobals()`) |
+| `NativeJsOptions.Globals` | 전역 이름 (기본: 기본 명령어 묶음(`JyunoCommandSetup.Default`: 콘솔, 수학, 0.9.0부터 시간)을 넣은 `Runtime`의 `GetGlobals()`) |
 | `NativeJsOptions.BlockSubstitute` | 실행할 때 변수 대입을 막음 (`Interpreter.BlockSubstitute`와 같음) |
 | `NativeJsOptions.Name` | 스크립트 이름 (기본 `script.jyuno`) |
 | `NativeJsResult.Success` / `Code` / `Errors` | 성공 여부, 런타임을 포함한 JS 코드, 오류 목록(`GrammarError`, 줄은 0부터) |
@@ -189,7 +191,9 @@ node tool.js
 ```
 
 ```cs
-var runtime = new Jyuno.Runtime(Jyuno.Runtime.AddJyunoCommandType.All);   // File을 포함
+var runtime = new Jyuno.Runtime();
+runtime.AddCommands(Jyuno.JyunoCommandSetup.Default);
+runtime.AddCommands(Jyuno.JyunoCommandSetup.File);   // 파일 명령어 묶음
 var result = NativeJsCompiler.Compile(source, new NativeJsOptions { Globals = runtime.GetGlobals() });
 ```
 
@@ -225,7 +229,9 @@ node check.js
 ```
 
 ```cs
-var runtime = new Jyuno.Runtime(Jyuno.Runtime.AddJyunoCommandType.Default | Jyuno.Runtime.AddJyunoCommandType.Runtime);
+var runtime = new Jyuno.Runtime();
+runtime.AddCommands(Jyuno.JyunoCommandSetup.Default);
+runtime.AddCommands(Jyuno.JyunoCommandSetup.Runtime);   // 런타임 명령어 묶음
 var result = NativeJsCompiler.Compile(source, new NativeJsOptions { Globals = runtime.GetGlobals() });
 ```
 
@@ -245,3 +251,30 @@ console.writeline "실행되지 않음"
 - `runtime.memorylimit`: `run`의 `memoryLimit`(바이트, 기본 256MB, 0이면 제한 없음)입니다. 인터프리터에서는 그 인터프리터의 `MemoryLimit`이므로, 같은 값을 보려면 같은 한도로 실행하세요. 읽기 전용이라 대입하면 `'runtime.memorylimit'은/는 읽기 전용이므로 값을 대입할수 없습니다.` 오류가 납니다.
 - `runtime.load`, `interpret`, `runtime.interpreters`는 변환하지 않고 오류로 알려줍니다. ([[제약|Native-JS-Restrictions]]) Jyuno 1.8.0의 `ScriptAnalysis.HeaderLoads`는 스크립트 맨 위에서 문자열 상수로 불러오는 파일을 알려주므로 함께 변환할수 있지만, JyunoSdk는 아직 이를 지원하지 않습니다.
 - 런타임 명령어는 변환한 코드가 이 명령어를 쓸 때만 등록됩니다. 쓰지 않는 프로그램은 전과 같은 코드입니다. 런타임 명령어를 허용하지 않고 변환했다면 인터프리터처럼 "존재하지 않는 함수/변수/명령어" 오류입니다.
+
+## 9. 날짜와 시간 (0.9.0부터)
+
+Jyuno 1.9.0의 시간 명령어(`datetime`, `timespan`)를 변환합니다. C#의 `DateTime`, `TimeSpan`과 같은 값으로, 기본 명령어 묶음에 들어 있으므로 따로 켤 필요가 없습니다.
+
+```jyuno
+start = datetime 2026 11 29 14 30 0
+due = start.adddays 3
+console.writeline (due.tostring 'yyyy-MM-dd ddd')   ← 2026-12-02 Wed
+left = due - datetime.now                          ← timespan
+console.writeline left.totalhours
+t = timespan.parse '1.02:03:04.5'
+console.writeline (t.tostring 'g')                  ← 1:2:03:04.5
+```
+
+| 무엇 | Native JS에서 |
+| --- | --- |
+| 값과 필드 (`year`, `kind`, `ticks`, `totalhours` 등) | 틱(100나노초)을 BigInt로 다뤄 인터프리터와 같은 정밀도. 값을 바꿀수 없고 함수는 새 값을 돌려줌 |
+| 함수 (`adddays`, `addmonths`, `tolocal`, `tounixtimeseconds`, `multiply` 등) | .NET의 계산(반올림, 범위 검사, 오류 메시지)을 그대로 옮김 |
+| 연산자 (`+`, `-`, `*`, `/`, `==`, `<` 등) | 인터프리터와 같은 조합만 되고, 나머지는 같은 오류 메시지 |
+| 서식 (`tostring`의 `'o'`, `'r'`, `'yyyy-MM-dd'`, `'g'`, `'hh\:mm'` 등) | 표준/사용자 지정 서식을 InvariantCulture로, .NET 구현 그대로 |
+| 읽기 (`datetime.parse`, `timespan.parse`, 형식을 주면 ParseExact) | .NET의 `DateTimeParse`, `TimeSpanParse`를 옮김: ISO 8601, `11/29/2026`, `Nov 29 2026`, `2026년 11월 29일`, `GMT`/`Z`/`+09:00` 같은 시간대, 오전/오후, 두 자리 연도(2049년까지) 등 |
+| 지역 시간 (`'local'`, `tolocal`, `touniversal`, `datetime.now`, `datetime.today`) | 실행하는 환경(Node.js, 브라우저)의 시간대. 서머타임의 없는 시각과 두번 있는 시각도 .NET처럼 처리 |
+
+- 생성, 계산, 서식, 문자열 읽기 약 1,900가지 경우를 12개 시간대(UTC, 서울, 뉴욕, 시드니, 런던, 더블린, 콜카타, 채텀 제도 등)에서 인터프리터와 차등 테스트로 맞췄습니다. (`NativeJsDateTimeTests`)
+- 시간 런타임은 변환한 코드가 `datetime`이나 `timespan` 명령어를 쓸 때만 들어갑니다. 쓰지 않는 프로그램은 전과 같은 코드입니다. 시간 명령어 묶음 없이 변환했다면 인터프리터처럼 "존재하지 않는 함수/변수/명령어" 오류입니다.
+- 알려진 차이(옛 날짜의 시간대, `datetime.now`의 정밀도)는 [[제약과 차이점|Native-JS-Restrictions#그-밖의-알려진-차이]]에 있습니다.

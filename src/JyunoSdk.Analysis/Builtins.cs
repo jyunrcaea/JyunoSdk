@@ -4,7 +4,7 @@ using Jyuno.Language;
 namespace JyunoSdk.Analysis;
 
 /// <summary>
-/// 내장 명령어 묶음. Jyuno의 <see cref="Runtime.AddJyunoCommandType"/>과 같습니다.
+/// 내장 명령어 묶음. Jyuno의 <see cref="JyunoCommandSetup"/> 묶음과 같습니다. (<see cref="CommandGroupsExtensions.ToSetups"/>)
 /// </summary>
 [Flags]
 public enum CommandGroups
@@ -15,8 +15,36 @@ public enum CommandGroups
     File = 4,
     /// <summary>스크립트 파일 불러오기와 새 인터프리터 (runtime.*, interpret, Jyuno 1.8.0부터)</summary>
     Runtime = 8,
-    Default = Essential | Console | Math,
-    All = Essential | Console | Math | File | Runtime
+    /// <summary>시간 (datetime, timespan, Jyuno 1.9.0부터)</summary>
+    DateTime = 16,
+    Default = Essential | Console | Math | DateTime,
+    All = Essential | Console | Math | File | Runtime | DateTime
+}
+
+public static class CommandGroupsExtensions
+{
+    /// <summary>묶음에 해당하는 Jyuno의 명령어 묶음들 (필수 명령어는 모든 런타임에 처음부터 있으므로 넣지 않음)</summary>
+    public static IEnumerable<JyunoCommandSetup> ToSetups(this CommandGroups groups)
+    {
+        if (groups.HasFlag(CommandGroups.Console))
+            yield return JyunoCommandSetup.Console;
+        if (groups.HasFlag(CommandGroups.Math))
+            yield return JyunoCommandSetup.Math;
+        if (groups.HasFlag(CommandGroups.File))
+            yield return JyunoCommandSetup.File;
+        if (groups.HasFlag(CommandGroups.Runtime))
+            yield return JyunoCommandSetup.Runtime;
+        if (groups.HasFlag(CommandGroups.DateTime))
+            yield return JyunoCommandSetup.DateTime;
+    }
+
+    /// <summary>필수 명령어와 이 묶음들의 명령어가 있는 런타임을 만듭니다.</summary>
+    public static Runtime CreateRuntime(this CommandGroups groups)
+    {
+        Runtime runtime = new();
+        runtime.AddCommands(groups.ToSetups());
+        return runtime;
+    }
 }
 
 public enum BuiltinKind
@@ -42,6 +70,7 @@ public sealed record Builtin(string Name , BuiltinKind Kind , CommandGroups Grou
         CommandGroups.Math => "math",
         CommandGroups.File => "file",
         CommandGroups.Runtime => "runtime",
+        CommandGroups.DateTime => "datetime",
         _ => "기본"
     };
 
@@ -99,7 +128,7 @@ public static class Builtins
     static BuiltinSignature V(string? returns , params BuiltinParameter[] parameters) => new(parameters , returns , true);
 
     //설명 (이름 → 종류, 설명, 호출 형태)
-    static readonly Dictionary<string , (BuiltinKind Kind, string Description, BuiltinSignature[] Signatures)> docs = with_runtime_docs(with_file_docs(with_more_docs(new() {
+    static readonly Dictionary<string , (BuiltinKind Kind, string Description, BuiltinSignature[] Signatures)> docs = with_datetime_docs(with_runtime_docs(with_file_docs(with_more_docs(new() {
         ["null"] = (BuiltinKind.Constant , "값이 없음을 나타내는 상수입니다. Jyuno에서는 void 대신 null을 반환합니다." , Array.Empty<BuiltinSignature>()),
         ["true"] = (BuiltinKind.Constant , "참을 나타내는 상수입니다." , Array.Empty<BuiltinSignature>()),
         ["false"] = (BuiltinKind.Constant , "거짓을 나타내는 상수입니다." , Array.Empty<BuiltinSignature>()),
@@ -149,7 +178,7 @@ public static class Builtins
         ["directory.files"] = (BuiltinKind.Function , "디렉터리 안의 파일 경로 배열을 반환합니다. 경로를 생략하면 현재 디렉터리를 사용합니다." , new[] { S("array") , S("array" , P("path" , "string")) }),
         ["directory.list"] = (BuiltinKind.Function , "디렉터리 안의 하위 디렉터리 경로 배열을 반환합니다. 경로를 생략하면 현재 디렉터리를 사용합니다." , new[] { S("array") , S("array" , P("path" , "string")) }),
         ["directory.move"] = (BuiltinKind.Function , "디렉터리를 이동합니다." , new[] { S("bool" , P("source" , "string") , P("target" , "string")) }),
-    })));
+    }))));
 
     //Jyuno 1.4.1~1.4.2에서 추가된 난수, 컬렉션(array.*, list.*), 문자열(string.*) 함수
     static Dictionary<string , (BuiltinKind Kind, string Description, BuiltinSignature[] Signatures)> with_more_docs(Dictionary<string , (BuiltinKind Kind, string Description, BuiltinSignature[] Signatures)> d)
@@ -289,7 +318,7 @@ public static class Builtins
         return d;
     }
 
-    //Jyuno 1.8.0의 런타임 명령어 (Runtime.AddJyunoCommandType.Runtime)
+    //Jyuno 1.8.0의 런타임 명령어 (JyunoCommandSetup.Runtime)
     static Dictionary<string , (BuiltinKind Kind, string Description, BuiltinSignature[] Signatures)> with_runtime_docs(Dictionary<string , (BuiltinKind Kind, string Description, BuiltinSignature[] Signatures)> d)
     {
         const string relative = "상대 경로는 이 줄이 있는 스크립트 파일의 디렉터리를 기준으로 찾습니다. (불러온 파일 안이라면 그 파일, 프로그램이 스크립트 경로를 알려주지 않았다면 현재 작업 디렉터리)";
@@ -300,6 +329,42 @@ public static class Builtins
         d["runtime.interpreters"] = (BuiltinKind.Variable , "같은 런타임의 인터프리터 목록입니다. (interpret 값의 리스트, 만든 순서, 읽기 전용)" , Array.Empty<BuiltinSignature>());
         d["interpret"] = (BuiltinKind.Function , "같은 런타임에 새 인터프리터를 만들고, 그 인터프리터를 가리키는 구조체 값을 반환합니다. (아직 실행하지 않음) " +
             "멤버: run(다른 스레드에서 실행 시작), running(실행중인지), error(오류 메시지, 성공이면 null), return(반환값), await(끝날 때까지 기다림), id(만든 순서), file(스크립트의 절대 경로). " + relative , new[] { S("struct" , path) });
+        return d;
+    }
+
+    //Jyuno 1.9.0의 시간 명령어 (JyunoCommandSetup.DateTime)
+    static Dictionary<string , (BuiltinKind Kind, string Description, BuiltinSignature[] Signatures)> with_datetime_docs(Dictionary<string , (BuiltinKind Kind, string Description, BuiltinSignature[] Signatures)> d)
+    {
+        const string members = "필드: year, month, day, hour, minute, second, millisecond, ticks, kind('local', 'utc', 'unspecified'), dayofweek(일요일 0), dayofyear. " +
+            "함수: add, subtract, addyears, addmonths, adddays, addhours, addminutes, addseconds, addmilliseconds, addticks, date, timeofday, tolocal, touniversal, specifykind, tounixtimeseconds, tounixtimemilliseconds, tostring (형식). " +
+            "연산자: datetime + timespan, datetime - datetime(→ timespan), datetime - timespan, ==, <, > 등. 값을 바꿀수 없고, 함수는 새 값을 돌려줍니다.";
+        const string span_members = "필드: days, hours, minutes, seconds, milliseconds, ticks, totaldays, totalhours, totalminutes, totalseconds, totalmilliseconds. " +
+            "함수: add, subtract, negate, duration, multiply, divide, tostring (형식). 연산자: + - (timespan끼리), * / (숫자), timespan / timespan(→ 실수), 단항 -, ==, < 등.";
+        BuiltinParameter text = P("text" , "string"), format = P("format" , "string"), kind = P("kind" , "string" , "'local', 'utc', 'unspecified'");
+        BuiltinParameter year = P("year" , "int"), month = P("month" , "int"), day = P("day" , "int"), hour = P("hour" , "int"), minute = P("minute" , "int"), second = P("second" , "int");
+        d["datetime"] = (BuiltinKind.Function , "날짜와 시각(C#의 DateTime) 값을 만듭니다. 인자가 없으면 0001-01-01 00:00:00이고, 마지막에 종류를 넣을수 있습니다. (기본 'unspecified') " + members ,
+            new[] { S("datetime") , S("datetime" , P("ticks" , "int")) , S("datetime" , year , month , day) , S("datetime" , year , month , day , hour , minute , second) , S("datetime" , year , month , day , hour , minute , second , P("millisecond" , "int")) , S("datetime" , year , month , day , kind) });
+        d["datetime.now"] = (BuiltinKind.Variable , "지금 이 컴퓨터의 시각입니다. (종류 'local', 읽기 전용)" , Array.Empty<BuiltinSignature>());
+        d["datetime.utcnow"] = (BuiltinKind.Variable , "지금 UTC 시각입니다. (종류 'utc', 읽기 전용)" , Array.Empty<BuiltinSignature>());
+        d["datetime.today"] = (BuiltinKind.Variable , "오늘 날짜의 0시입니다. (종류 'local', 읽기 전용)" , Array.Empty<BuiltinSignature>());
+        d["datetime.min"] = (BuiltinKind.Variable , "가장 이른 시각 0001-01-01 00:00:00입니다. (읽기 전용)" , Array.Empty<BuiltinSignature>());
+        d["datetime.max"] = (BuiltinKind.Variable , "가장 늦은 시각 9999-12-31 23:59:59.9999999입니다. (읽기 전용)" , Array.Empty<BuiltinSignature>());
+        d["datetime.unixepoch"] = (BuiltinKind.Variable , "유닉스 시간의 기준 1970-01-01 00:00:00 UTC입니다. (읽기 전용)" , Array.Empty<BuiltinSignature>());
+        d["datetime.parse"] = (BuiltinKind.Function , "문자열을 날짜/시각으로 읽습니다. 형식을 주면 그 형식(C#의 ParseExact)으로만 읽고, 문화권과 관계없이 읽으며 'Z'나 시간대가 붙어 있다면 종류를 살립니다. 읽을수 없으면 오류입니다." , new[] { S("datetime" , text) , S("datetime" , text , format) });
+        d["datetime.tryparse"] = (BuiltinKind.Function , "datetime.parse와 같지만 읽을수 없으면 null을 반환합니다." , new[] { S("datetime|null" , text) , S("datetime|null" , text , format) });
+        d["datetime.fromunixtimeseconds"] = (BuiltinKind.Function , "유닉스 시간(초)을 UTC 시각으로 바꿉니다." , new[] { S("datetime" , P("seconds" , "int")) });
+        d["datetime.fromunixtimemilliseconds"] = (BuiltinKind.Function , "유닉스 시간(밀리초)을 UTC 시각으로 바꿉니다." , new[] { S("datetime" , P("milliseconds" , "int")) });
+        d["datetime.isleapyear"] = (BuiltinKind.Function , "윤년인지 확인합니다." , new[] { S("bool" , year) });
+        d["datetime.daysinmonth"] = (BuiltinKind.Function , "그 달의 날 수를 반환합니다." , new[] { S("int" , year , month) });
+        d["timespan"] = (BuiltinKind.Function , "시간 간격(C#의 TimeSpan) 값을 만듭니다. 인자가 없으면 0입니다. " + span_members ,
+            new[] { S("timespan") , S("timespan" , P("ticks" , "int")) , S("timespan" , P("hours" , "int") , P("minutes" , "int") , P("seconds" , "int")) , S("timespan" , P("days" , "int") , P("hours" , "int") , P("minutes" , "int") , P("seconds" , "int")) , S("timespan" , P("days" , "int") , P("hours" , "int") , P("minutes" , "int") , P("seconds" , "int") , P("milliseconds" , "int")) });
+        d["timespan.zero"] = (BuiltinKind.Variable , "길이가 0인 시간 간격입니다. (읽기 전용)" , Array.Empty<BuiltinSignature>());
+        d["timespan.min"] = (BuiltinKind.Variable , "가장 짧은(음수) 시간 간격입니다. (읽기 전용)" , Array.Empty<BuiltinSignature>());
+        d["timespan.max"] = (BuiltinKind.Variable , "가장 긴 시간 간격입니다. (읽기 전용)" , Array.Empty<BuiltinSignature>());
+        foreach (var (unit , name) in new[] { ("days" , "일") , ("hours" , "시간") , ("minutes" , "분") , ("seconds" , "초") , ("milliseconds" , "밀리초") , ("ticks" , "틱(100나노초)") })
+            d["timespan.from" + unit] = (BuiltinKind.Function , $"{name} 단위의 양을 시간 간격으로 바꿉니다. 실수는 가장 가까운 틱으로 반올림합니다." , new[] { S("timespan" , P(unit , unit is "ticks" ? "int" : "int|double")) });
+        d["timespan.parse"] = (BuiltinKind.Function , "문자열을 시간 간격으로 읽습니다. ('[-][일.]시:분[:초[.소수]]', 형식을 주면 C#의 ParseExact) 읽을수 없으면 오류입니다." , new[] { S("timespan" , text) , S("timespan" , text , format) });
+        d["timespan.tryparse"] = (BuiltinKind.Function , "timespan.parse와 같지만 읽을수 없으면 null을 반환합니다." , new[] { S("timespan|null" , text) , S("timespan|null" , text , format) });
         return d;
     }
 
@@ -316,36 +381,22 @@ public static class Builtins
     static IReadOnlyDictionary<string , Builtin> Load()
     {
         Dictionary<string , Builtin> result = new();
-        void add(CommandGroups group , Action<VariableDictionary> fill)
+        //묶음 하나만 추가한 런타임의 전역 이름에서 읽음 (필수 명령어는 모든 런타임에 있으므로 먼저 넣은 필수 명령어로 남음)
+        void add(CommandGroups group)
         {
-            VariableDictionary dict = new();
-            fill(dict);
-            foreach (var (name , holder) in dict)
+            foreach (var (name , global) in group.CreateRuntime().GetGlobals())
             {
                 if (result.ContainsKey(name))
                     continue;
-                bool function = holder is FunctionInterface;
+                BuiltinKind kind = global.Kind switch { Jyuno.Analysis.GlobalKind.Function => BuiltinKind.Function , Jyuno.Analysis.GlobalKind.Constant => BuiltinKind.Constant , _ => BuiltinKind.Variable };
                 if (docs.TryGetValue(name , out var doc))
                     result[name] = new(name , doc.Kind , group , doc.Description , doc.Signatures);
                 else
-                    result[name] = new(name , function ? BuiltinKind.Function : BuiltinKind.Variable , group , "Jyuno 내장 명령어입니다." , Array.Empty<BuiltinSignature>()) { Undocumented = true };
+                    result[name] = new(name , kind , group , "Jyuno 내장 명령어입니다." , Array.Empty<BuiltinSignature>()) { Undocumented = true };
             }
         }
-        add(CommandGroups.Essential , JyunoCommands.AddDefault);
-        add(CommandGroups.Console , JyunoCommands.AddConsole);
-        add(CommandGroups.Math , JyunoCommands.AddMath);
-        add(CommandGroups.File , JyunoCommands.AddFile);
-        //런타임 명령어(1.8.0)는 인터프리터마다 상태가 있어서 JyunoCommands로 따로 추가할수 없으므로, 그 플래그만 켠 런타임의 전역 이름에서 읽음
-        foreach (var (name , global) in new Runtime(Runtime.AddJyunoCommandType.Runtime).GetGlobals())
-        {
-            if (result.ContainsKey(name))
-                continue;
-            BuiltinKind kind = global.Kind switch { Jyuno.Analysis.GlobalKind.Function => BuiltinKind.Function , Jyuno.Analysis.GlobalKind.Constant => BuiltinKind.Constant , _ => BuiltinKind.Variable };
-            if (docs.TryGetValue(name , out var doc))
-                result[name] = new(name , doc.Kind , CommandGroups.Runtime , doc.Description , doc.Signatures);
-            else
-                result[name] = new(name , kind , CommandGroups.Runtime , "Jyuno 내장 명령어입니다." , Array.Empty<BuiltinSignature>()) { Undocumented = true };
-        }
+        foreach (CommandGroups group in new[] { CommandGroups.Essential , CommandGroups.Console , CommandGroups.Math , CommandGroups.File , CommandGroups.Runtime , CommandGroups.DateTime })
+            add(group);
         //console.title은 Windows에서만 추가되지만, 다른 운영체제에서도 문서는 보여줌
         if (!result.ContainsKey("console.title"))
         {

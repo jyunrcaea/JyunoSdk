@@ -58,13 +58,15 @@ jyuno --version                버전을 출력합니다.
 옵션:
   --file, -file                파일/디렉터리/경로를 다루는 명령어(file.*, directory.*, path.*)를 허용합니다.
   --runtime                    다른 스크립트 파일 불러오기와 새 인터프리터(runtime.*, interpret)를 허용합니다. (0.8.0부터)
-  --commands <묶음,...>        사용할 명령어 묶음 (console, math, file, runtime, default, all)
+  --commands <묶음,...>        사용할 명령어 묶음 (console, math, datetime, file, runtime, default, all)
   --host <이름,...>            (check) 프로그램이 따로 제공하는 함수/변수 이름
   --optimize, -O               (실행) 실험적 최적화(탈출 분석, 인라이닝)를 켭니다. (Jyuno 1.5.2부터)
   --native-js [출력 파일]      Native JS로 변환해서 저장합니다. (node 출력파일.js 로 실행)
   --no-memory-guard            (Native JS) 메모리 한도 검사를 위한 코드를 넣지 않습니다. (0.6.0부터)
 ```
 실행 중 오류는 `파일:줄: 오류: 메시지`로 출력하고 종료 코드 1을 반환합니다. Ctrl+C를 누르면 실행 중인 줄이 끝난 뒤에 멈추고 종료 코드 130을 반환하며, 한번 더 누르면 바로 끝납니다. (0.5.1부터)
+
+기본 명령어 묶음(`default`)은 콘솔, 수학, 시간(`datetime`, `timespan`, 0.9.0부터) 명령어입니다. 0.9.0부터 Jyuno 1.9.0의 명령어 묶음(`JyunoCommandSetup`)을 사용합니다.
 
 ### 런타임 명령어 (0.8.0부터)
 `--runtime`(또는 `--commands default,runtime`)을 주면 Jyuno 1.8.0의 [런타임 명령어](https://github.com/jyunrcaea/Jyuno/wiki/런타임-명령어)를 쓸수 있습니다. 보안상 기본으로는 꺼져 있습니다. (스크립트가 다른 파일을 읽고 스레드를 만들수 있음)
@@ -182,6 +184,7 @@ Jyuno 코드를 JavaScript로 변환합니다. 만들어진 파일에는 Jyuno �
 0.6.0부터 Jyuno 1.7.0을 사용합니다. 0.7.0부터(Jyuno 1.7.1) 시간 제한 블록(`ttl` ~ `endttl`)과 예외 처리(`try` / `catch` / `tried`, `throw`)도 변환합니다. ttl을 쓰지 않는 프로그램은 전과 똑같은 코드로 변환됩니다. ([아래](#시간-제한과-예외-처리-070부터))
 0.7.0부터 Jyuno 1.7.1의 파일, 디렉토리, 경로 명령어(`file.*`, `directory.*`, `path.*`)도 변환합니다. Node.js에서 인터프리터와 같은 결과를 냅니다. ([아래](#파일과-디렉토리-070부터))
 0.8.0부터 Jyuno 1.8.0을 사용합니다. 런타임 명령어 중 `runtime.exit`와 `runtime.memorylimit`을 변환합니다. ([아래](#런타임-명령어-080부터-1))
+0.9.0부터 Jyuno 1.9.0을 사용합니다. 시간 명령어(`datetime`, `timespan`)도 변환합니다. ([아래](#날짜와-시간-090부터))
 ```
 jyuno hello.jyuno --native-js          # hello.js 생성
 jyuno hello.jyuno --native-js out.js   # out.js 생성
@@ -241,7 +244,7 @@ Jyuno 1.7.0의 `ttl` ~ `endttl`과 `try` / `catch` / `tried`, `throw`를 인터�
 - `goto`로 `try` 본문이나 `catch` 본문 안쪽에 들어가려고 하면 인터프리터와 같은 오류(`catch`로 잡을수 있음)가 납니다. `goto`로 `ttl` 본문 안쪽에 들어가는 것은 변환하지 않습니다. (위 제약)
 
 ### 파일과 디렉토리 (0.7.0부터)
-Jyuno 1.7.1의 경로(`path.*`), 파일(`file.*`), 디렉토리(`directory.*`) 명령어를 변환합니다. 인터프리터처럼 파일 명령어를 허용하고 변환해야 합니다. (명령줄은 `--file`, 라이브러리는 `AddJyunoCommandType.File`을 켠 `Runtime`의 `GetGlobals()`)
+Jyuno 1.7.1의 경로(`path.*`), 파일(`file.*`), 디렉토리(`directory.*`) 명령어를 변환합니다. 인터프리터처럼 파일 명령어를 허용하고 변환해야 합니다. (명령줄은 `--file`, 라이브러리는 `runtime.AddCommands(JyunoCommandSetup.File)`을 한 `Runtime`의 `GetGlobals()`)
 ```
 jyuno tool.jyuno --native-js --file    # tool.js 생성
 node tool.js                           # 실제 파일을 읽고 씀
@@ -268,7 +271,7 @@ program.run({ files: false }); // 파일 명령어를 등록하지 않음 (인�
 ```
 
 ### 런타임 명령어 (0.8.0부터)
-인터프리터처럼 런타임 명령어를 허용하고 변환하면(명령줄은 `--runtime`, 라이브러리는 `AddJyunoCommandType.Runtime`을 켠 `Runtime`의 `GetGlobals()`) 다음 명령어를 쓸수 있습니다.
+인터프리터처럼 런타임 명령어를 허용하고 변환하면(명령줄은 `--runtime`, 라이브러리는 `runtime.AddCommands(JyunoCommandSetup.Runtime)`을 한 `Runtime`의 `GetGlobals()`) 다음 명령어를 쓸수 있습니다.
 ```
 jyuno check.jyuno --native-js --runtime
 ```
@@ -277,11 +280,28 @@ jyuno check.jyuno --native-js --runtime
 - `runtime.load`, `interpret`, `runtime.interpreters`는 변환하지 않고 오류로 알려줍니다. Jyuno 1.8.0은 스크립트 맨 위에서 `runtime.load "경로"`로 불러오는 파일(`ScriptAnalysis.HeaderLoads`)을 함께 변환할수 있게 해 두었지만, JyunoSdk는 아직 이를 지원하지 않습니다.
 - 런타임 명령어를 쓰지 않는 프로그램은 전과 똑같은 코드로 변환됩니다.
 
+### 날짜와 시간 (0.9.0부터)
+Jyuno 1.9.0의 시간 명령어(`datetime`, `timespan`과 `datetime.now`, `datetime.parse`, `timespan.fromhours` 등)를 변환합니다. 기본 명령어 묶음에 들어 있으므로 따로 켤 필요가 없습니다.
+```jyuno
+start = datetime 2026 11 29 14 30 0
+due = start.adddays 3
+console.writeline (due.tostring 'yyyy-MM-dd ddd')   ← 2026-12-02 Wed
+left = due - datetime.now
+console.writeline left.totalhours
+```
+- 값, 필드, 함수, 연산자, 오류 메시지는 물론 C#의 서식(`tostring`의 표준/사용자 지정 형식)과 문자열 읽기(`datetime.parse`, `timespan.parse`, 형식을 준 ParseExact)를 .NET 구현 그대로 옮겼습니다. 생성, 계산, 서식, 문자열 읽기 약 1,900가지 경우를 12개 시간대에서 인터프리터와 차등 테스트로 맞췄습니다.
+- 틱(100나노초)은 BigInt로 다루므로 정밀도가 인터프리터와 같습니다.
+- 지역 시간(`'local'`, `tolocal`, `datetime.now`)은 실행하는 환경(Node.js, 브라우저)의 시간대를 씁니다. 서머타임이 시작하고 끝나는 시각, 두번 있는 시각의 처리도 .NET과 같습니다. JS와 운영체제의 시간대 데이터베이스 판이 다르면, 시간대 규칙이 바뀐 옛 날짜(대개 1970년 전)는 다를수 있습니다.
+- `datetime.now`, `datetime.utcnow`는 JS 시계의 정밀도(Node.js는 마이크로초, 브라우저는 보통 0.1~1밀리초)까지만 읽습니다.
+- 시간 명령어를 쓰지 않는 프로그램은 전과 똑같은 코드로 변환됩니다. 시간 명령어 묶음 없이 변환했다면 인터프리터처럼 "존재하지 않는 함수/변수/명령어" 오류입니다.
+
 ### 라이브러리
 ```cs
+using Jyuno;
 using JyunoSdk.NativeJs;
 
-var runtime = new Jyuno.Runtime();
+var runtime = new Runtime();
+runtime.AddCommands(JyunoCommandSetup.Default);  // Jyuno 1.9.0부터 new Runtime()에는 필수 명령어만 있음 (콘솔, 수학, 시간은 Default)
 runtime.AddFunction("text.upper", args => args[0]?.ToString()?.ToUpperInvariant());
 var result = NativeJsCompiler.Compile(File.ReadAllText("hello.jyuno"), new NativeJsOptions {
     Globals = runtime.GetGlobals(),  // 프로그램이 추가한 함수도 재정의할수 없는 이름으로 검사
