@@ -212,7 +212,7 @@ public class LanguageServerTests
         var game = ResultOf(messages , symbols)!.AsArray().First()!;
         Assert.Equal("Start" , game["children"]![0]!["name"]!.GetValue<string>());
         Assert.Contains(ResultOf(messages , folding)!.AsArray() , r => r!["startLine"]!.GetValue<int>() == 1 && r["endLine"]!.GetValue<int>() == 2);
-        string formatted = ResultOf(messages , formatting)![0]!["newText"]!.GetValue<string>();
+        string formatted = ResultOf(messages , formatting)![0]!["newText"]!.GetValue<string>().ReplaceLineEndings("\n");
         Assert.Contains("\n  return x + y\n" , formatted);
         var data = ResultOf(messages , tokens)!["data"]!.AsArray();
         Assert.Equal(0 , data.Count % 5);
