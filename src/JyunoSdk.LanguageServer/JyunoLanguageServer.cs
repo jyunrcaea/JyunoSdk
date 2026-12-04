@@ -1,12 +1,10 @@
 using System.Text.Json.Nodes;
-using Jyuno.Compiler;
-using Jyuno.Language;
 using JyunoSdk.Analysis;
 
 namespace JyunoSdk.LanguageServer;
 
 /// <summary>
-/// Jyuno 언어 서버 (Language Server Protocol 3.17)
+/// Jyuno 2.0 언어 서버 (Language Server Protocol 3.17)
 /// 표준 입출력으로 실행하려면 <c>jyuno lsp</c>를 사용하세요.
 /// </summary>
 public sealed partial class JyunoLanguageServer
@@ -17,6 +15,8 @@ public sealed partial class JyunoLanguageServer
     readonly TextWriter? log;
     readonly Dictionary<string , TextDocument> documents = new();
     AnalyzerOptions options = AnalyzerOptions.Default;
+    // 문서가 바뀔 때마다 올림 (그 문서를 import한 다른 문서도 다시 분석)
+    int generation;
     bool initialized;
     bool shutdown;
     bool snippet_support;
@@ -27,8 +27,8 @@ public sealed partial class JyunoLanguageServer
     {
         connection = new JsonRpcConnection(input , output);
         this.log = log;
-        //runtime.load로 불러오는 파일 (Jyuno 1.8.0): 편집기에 열려 있다면 저장하지 않은 내용, 아니라면 디스크
-        options = options with { ReadScript = ReadScript };
+        // import한 파일: 편집기에 열려 있다면 저장하지 않은 내용, 아니라면 디스크
+        options = options with { ReadFile = ReadScript };
     }
 
     string? ReadScript(string path)
@@ -36,7 +36,7 @@ public sealed partial class JyunoLanguageServer
         foreach (var document in documents.Values)
             if (TextDocument.PathOf(document.Uri) is string open && string.Equals(open , path , OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 return document.Text;
-        return File.Exists(path) ? File.ReadAllText(path) : null;
+        return AnalyzerOptions.ReadFromDisk(path);
     }
 
     /// <summary>현재 분석 설정</summary>
@@ -170,7 +170,8 @@ public sealed partial class JyunoLanguageServer
                 var item = p!["textDocument"]!;
                 string uri = item["uri"]!.GetValue<string>();
                 documents[uri] = new TextDocument(uri , item["text"]!.GetValue<string>() , item["version"]?.GetValue<int>() ?? 0);
-                Publish(uri);
+                generation++;
+                PublishAll(uri);
                 break;
             }
             case "textDocument/didChange":
@@ -192,13 +193,15 @@ public sealed partial class JyunoLanguageServer
                     else
                         document.Replace(text , version);
                 }
-                Publish(uri);
+                generation++;
+                PublishAll(uri);
                 break;
             }
             case "textDocument/didClose":
             {
                 string uri = p!["textDocument"]!["uri"]!.GetValue<string>();
                 documents.Remove(uri);
+                generation++;
                 connection.Notify("textDocument/publishDiagnostics" , new JsonObject { ["uri"] = uri , ["diagnostics"] = new JsonArray() });
                 break;
             }
@@ -223,7 +226,7 @@ public sealed partial class JyunoLanguageServer
         string uri = p!["textDocument"]!["uri"]!.GetValue<string>();
         if (!documents.TryGetValue(uri , out var document))
             return null;
-        return handler(document.Analyze(options) , p);
+        return handler(document.Analyze(options , generation) , p);
     }
 
     JsonNode Initialize(JsonNode? p)
@@ -244,12 +247,12 @@ public sealed partial class JyunoLanguageServer
                     ["change"] = 2 , //Incremental
                 } ,
                 ["completionProvider"] = new JsonObject {
-                    ["triggerCharacters"] = new JsonArray("." , "(") ,
+                    ["triggerCharacters"] = new JsonArray("." , ":") ,
                 } ,
                 ["hoverProvider"] = true ,
                 ["signatureHelpProvider"] = new JsonObject {
-                    ["triggerCharacters"] = new JsonArray(" " , "(") ,
-                    ["retriggerCharacters"] = new JsonArray(" ") ,
+                    ["triggerCharacters"] = new JsonArray(" ") ,
+                    ["retriggerCharacters"] = new JsonArray(" " , ",") ,
                 } ,
                 ["definitionProvider"] = true ,
                 ["referencesProvider"] = true ,
@@ -276,63 +279,54 @@ public sealed partial class JyunoLanguageServer
 
     /// <summary>
     /// 설정 읽기 (initializationOptions 또는 workspace/didChangeConfiguration의 jyuno 항목)
-    /// <code>{ "commands": ["console", "math", "datetime", "file", "runtime"] | "default" | "all", "hostNames": ["myFunc"], "undefinedNames": true }</code>
+    /// <code>{ "libraries": ["console", "math", "random", "time", "thread"] | "default" | "all", "hostFunctions": ["Game.Spawn"], "compilerDiagnostics": true }</code>
     /// </summary>
     public static AnalyzerOptions ReadOptions(JsonObject settings , AnalyzerOptions current)
     {
         AnalyzerOptions result = current;
-        switch (settings["commands"])
+        switch (settings["libraries"])
         {
-            case JsonValue value when value.TryGetValue(out string? preset):
-                result = result with { Commands = preset?.ToLowerInvariant() switch {
-                    "all" => CommandGroups.All,
-                    "essential" or "none" => CommandGroups.Essential,
-                    _ => CommandGroups.Default
-                } };
+            case JsonValue value when value.TryGetValue(out string? list) && JyunoLibrariesExtensions.TryParse(list ?? "" , out var libraries):
+                result = result with { Libraries = libraries };
                 break;
             case JsonArray groups:
-                CommandGroups commands = CommandGroups.Essential;
+                JyunoLibraries selected = JyunoLibraries.None;
                 foreach (var group in groups)
-                {
-                    commands |= group?.GetValue<string>().ToLowerInvariant() switch {
-                        "console" => CommandGroups.Console,
-                        "math" => CommandGroups.Math,
-                        "file" => CommandGroups.File,
-                        "runtime" => CommandGroups.Runtime,
-                        "datetime" => CommandGroups.DateTime,
-                        "all" => CommandGroups.All,
-                        "default" => CommandGroups.Default,
-                        _ => CommandGroups.Essential
-                    };
-                }
-                result = result with { Commands = commands };
+                    if (group?.GetValue<string>() is string name && JyunoLibrariesExtensions.TryParse(name , out var one))
+                        selected |= one;
+                result = result with { Libraries = selected };
                 break;
         }
-        if (settings["hostNames"] is JsonArray names)
-            result = result with { HostNames = names.Select(n => n?.GetValue<string>()).OfType<string>().ToArray() };
-        if (settings["undefinedNames"] is JsonValue undefined && undefined.TryGetValue(out bool report))
-            result = result with { ReportUndefinedNames = report };
+        if (settings["hostFunctions"] is JsonArray names)
+            result = result with { HostFunctions = names.Select(n => n?.GetValue<string>()).OfType<string>().ToArray() };
+        if (settings["compilerDiagnostics"] is JsonValue compile && compile.TryGetValue(out bool check))
+            result = result with { CompilerDiagnostics = check };
         return result;
+    }
+
+    void PublishAll(string changed)
+    {
+        Publish(changed);
+        foreach (string uri in documents.Keys)
+            if (uri != changed)
+                Publish(uri);
     }
 
     void Publish(string uri)
     {
         if (!documents.TryGetValue(uri , out var document))
             return;
-        var analysis = document.Analyze(options);
+        var analysis = document.Analyze(options , generation);
         JsonArray diagnostics = new();
         foreach (var diagnostic in analysis.Diagnostics)
         {
-            JsonObject item = new() {
-                ["range"] = Range(diagnostic.Line , diagnostic.Start , diagnostic.Line , diagnostic.End) ,
+            diagnostics.Add(new JsonObject {
+                ["range"] = Range(diagnostic.Range) ,
                 ["severity"] = (int)diagnostic.Severity ,
                 ["code"] = diagnostic.Code ,
                 ["source"] = "jyuno" ,
                 ["message"] = diagnostic.Message ,
-            };
-            if (diagnostic.Unnecessary)
-                item["tags"] = new JsonArray(1);
-            diagnostics.Add(item);
+            });
         }
         connection.Notify("textDocument/publishDiagnostics" , new JsonObject {
             ["uri"] = uri ,
@@ -341,13 +335,14 @@ public sealed partial class JyunoLanguageServer
         });
     }
 
-    static JsonObject Position(int line , int character) => new() { ["line"] = line , ["character"] = character };
-    static JsonObject Range(int line , int start , int end_line , int end) => new() { ["start"] = Position(line , start) , ["end"] = Position(end_line , end) };
-    static JsonObject Range(NameOccurrence name) => Range(name.Line , name.Start , name.Line , name.End);
-    static JsonObject Range(int line , SourceToken token) => Range(line , token.Start , line , token.End);
-    static (int Line, int Character) ReadPosition(JsonNode p) => (p["position"]!["line"]!.GetValue<int>() , p["position"]!["character"]!.GetValue<int>());
+    static JsonObject Position(TextPosition position) => new() { ["line"] = position.Line , ["character"] = position.Character };
+    static JsonObject Range(TextRange range) => new() { ["start"] = Position(range.Start) , ["end"] = Position(range.End) };
+    static TextPosition ReadPosition(JsonNode p) => new(p["position"]!["line"]!.GetValue<int>() , p["position"]!["character"]!.GetValue<int>());
+    static TextRange ReadRange(JsonNode range) => new(
+        new TextPosition(range["start"]!["line"]!.GetValue<int>() , range["start"]!["character"]!.GetValue<int>()) ,
+        new TextPosition(range["end"]!["line"]!.GetValue<int>() , range["end"]!["character"]!.GetValue<int>()));
 
-    JsonObject Location(string uri , NameOccurrence name) => new() { ["uri"] = uri , ["range"] = Range(name) };
+    JsonObject Location(string uri , TextRange range) => new() { ["uri"] = uri , ["range"] = Range(range) };
 
     static string UriOf(JsonNode p) => p["textDocument"]!["uri"]!.GetValue<string>();
 

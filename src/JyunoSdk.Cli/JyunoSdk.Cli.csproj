@@ -10,15 +10,14 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>jyuno</ToolCommandName>
     <PackageId>JyunoSdk</PackageId>
-    <Description>Jyuno SDK: the jyuno command, providing an interactive Jyuno prompt, script running/checking, Native JS (JavaScript) translation, and the Jyuno language server (LSP).</Description>
-    <PackageTags>jyuno;repl;language-server;lsp;sdk;javascript</PackageTags>
+    <Description>Jyuno SDK for Jyuno 2.0: the jyuno command, providing an interactive Jyuno prompt, script running (Interpret/JIT), checking and formatting, and the Jyuno language server (LSP).</Description>
+    <PackageTags>jyuno;repl;language-server;lsp;sdk</PackageTags>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\JyunoSdk.Analysis\JyunoSdk.Analysis.csproj" />
     <ProjectReference Include="..\JyunoSdk.LanguageServer\JyunoSdk.LanguageServer.csproj" />
-    <ProjectReference Include="..\JyunoSdk.NativeJs\JyunoSdk.NativeJs.csproj" />
   </ItemGroup>
 
 </Project>

@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
-    <Version>0.10.0</Version>
+    <Version>2.0.0-preview.2</Version>
     <Authors>jyunrcaea</Authors>
     <Company>jyunrcaea</Company>
     <Product>JyunoSdk</Product>
@@ -18,7 +18,7 @@
     <PackageReadmeFile>README.nuget.md</PackageReadmeFile>
   </PropertyGroup>
 
-  <!-- 모든 패키지(JyunoSdk, JyunoSdk.Analysis, JyunoSdk.LanguageServer, JyunoSdk.NativeJs)에 영어 README를 포함 -->
+  <!-- 모든 패키지(JyunoSdk, JyunoSdk.Analysis, JyunoSdk.LanguageServer)에 영어 README를 포함 -->
   <ItemGroup>
     <None Include="$(MSBuildThisFileDirectory)README.nuget.md" Pack="true" PackagePath="\" Visible="false" />
   </ItemGroup>
@@ -29,7 +29,7 @@
       dotnet build -p:JyunoSource=../Jyuno/Jyuno.csproj
   -->
   <PropertyGroup>
-    <JyunoVersion>1.10.1</JyunoVersion>
+    <JyunoVersion>2.0.0-preview.2</JyunoVersion>
     <JyunoSource></JyunoSource>
     <!-- 상대 경로는 이 파일(저장소 최상위) 기준 -->
     <JyunoSourcePath Condition="'$(JyunoSource)' != ''">$([System.IO.Path]::GetFullPath($([System.IO.Path]::Combine('$(MSBuildThisFileDirectory)', '$(JyunoSource)'))))</JyunoSourcePath>

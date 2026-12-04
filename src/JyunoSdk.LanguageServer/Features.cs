@@ -1,93 +1,92 @@
 using System.Text.Json.Nodes;
-using Jyuno.Compiler;
-using Jyuno.Language;
+using System.Text.RegularExpressions;
+using Jyuno.Syntax;
 using JyunoSdk.Analysis;
 
 namespace JyunoSdk.LanguageServer;
 
 public sealed partial class JyunoLanguageServer
 {
-    //LSP CompletionItemKind / SymbolKind
-    const int CompletionStruct = 22, CompletionFunction = 3, CompletionVariable = 6, CompletionKeyword = 14, CompletionSnippet = 15, CompletionConstant = 21, CompletionValue = 12;
-    const int SymbolFunction = 12, SymbolVariable = 13, SymbolConstant = 14, SymbolKey = 20, SymbolStruct = 23;
+    // LSP CompletionItemKind
+    const int CompletionMethod = 2, CompletionFunction = 3, CompletionVariable = 6, CompletionModule = 9, CompletionProperty = 10,
+        CompletionKeyword = 14, CompletionSnippet = 15, CompletionConstant = 21, CompletionTypeParameter = 25;
+    // LSP SymbolKind
+    const int SymbolNamespace = 3, SymbolFunction = 12, SymbolVariable = 13, SymbolConstant = 14;
 
-    public static readonly string[] SemanticTokenTypes = { "keyword" , "function" , "variable" , "parameter" , "string" , "number" , "operator" , "label" , "struct" };
+    public static readonly string[] SemanticTokenTypes = { "namespace" , "function" , "variable" , "parameter" , "keyword" , "type" , "string" , "number" , "comment" , "operator" , "property" , "method" };
     public static readonly string[] SemanticTokenModifiers = { "declaration" , "readonly" , "defaultLibrary" };
 
     #region 설명
 
-    /// <summary>이름에 대한 마크다운 설명 (hover)</summary>
-    public static string? Describe(JyunoDocument document , NameOccurrence name)
+    /// <summary>이름에 대한 마크다운 설명 (hover, 자동 완성)</summary>
+    public static string? Describe(Occurrence occurrence , JyunoDocument? document = null)
     {
-        if (name.Symbol is Symbol symbol)
-            return DescribeSymbol(document , symbol);
-        if (name.Builtin is Builtin builtin)
-            return builtin.ToMarkdown();
-        if (name.IsHostName)
-            return $"```jyuno\n{name.Name}\n```\n*프로그램이 제공하는 함수/변수*";
-        if (name.LoadedFrom is LoadedScript load)
-            return $"```jyuno\n{name.Name}\n```\n*runtime.load로 불러온 '{load.Path}'이/가 최상위에 만드는 함수/변수 ({load.Line}번째 줄)*";
-        if (name.MemberOf is Symbol owner)
-            return $"```jyuno\n{name.Name}\n```\n*구조체 값의 멤버 (변수 '{owner.Name}'에 구조체 값을 넣으면 선언되는 필드 또는 구조체 함수)*";
+        if (occurrence.Symbol is ScriptSymbol symbol)
+            return symbol.ToMarkdown();
+        if (occurrence.Library is LibraryMember member)
+            return member.ToMarkdown();
+        if (occurrence.Namespace is NamespaceRef ns)
+            return DescribeNamespace(ns , document);
+        if (occurrence.IsValueMember)
+        {
+            if (occurrence.Candidates.Count > 0)
+                return string.Join("\n\n---\n\n" , occurrence.Candidates.Select(c => c.ToMarkdown()))
+                    + (occurrence.Candidates.Count > 1 ? "\n\n*값의 타입에 맞는 함수를 부릅니다.*" : "");
+            var value = LibraryCatalog.ValueMembers(null).FirstOrDefault(m => m.Name == occurrence.Name);
+            if (value.Name is not null)
+                return $"```jyuno\n{value.Type} {value.Name}\n```\n\n{value.Summary}";
+            return $"```jyuno\n.{occurrence.Name}\n```\n\n*값의 멤버 (값의 타입에 따라 정해짐)*";
+        }
         return null;
     }
 
-    static string Signature(Symbol symbol)
+    static string DescribeNamespace(NamespaceRef ns , JyunoDocument? document)
     {
-        var parameters = symbol.FunctionBlock?.Parameters ?? Array.Empty<string>();
-        return (symbol.Kind is SymbolKind.Struct ? "struct " : "func ") + symbol.Name + string.Concat(parameters.Select(p => $" ({p})"));
+        IEnumerable<string> names = Array.Empty<string>();
+        if (document is not null)
+            names = document.NamespaceMembers(ns.FullName).Select(m => m.Name);
+        else if (ns.Library is LibraryNamespace library)
+            names = library.Namespaces.Keys.Concat(library.Members.Keys);
+        var list = names.Distinct().OrderBy(n => n , StringComparer.Ordinal).ToList();
+        string text = $"```jyuno\nnamespace {ns.FullName}\n```";
+        if (list.Count > 0)
+            text += "\n\n" + string.Join(", " , list.Take(40).Select(n => $"`{n}`")) + (list.Count > 40 ? " …" : "");
+        if (ns.Script is ScriptSymbol script && script.NameRange is TextRange range)
+            text += $"\n\n*스크립트가 선언한 네임스페이스 · {range.Start.Line + 1}번째 줄*";
+        else if (ns.Library is not null)
+            text += "\n\n*라이브러리 네임스페이스*";
+        return text;
     }
 
-    static string DescribeSymbol(JyunoDocument document , Symbol symbol)
+    static string Detail(Occurrence occurrence)
     {
-        var def = symbol.FirstDefinition;
-        string where = def is null ? "" : $"{def.Line}번째 줄";
-        string scope = symbol.Scope.Kind switch {
-            ScopeKind.Script => "스크립트 최상위",
-            ScopeKind.Function => $"함수 '{symbol.Scope.Block?.FunctionName ?? "?"}'",
-            ScopeKind.Struct => $"구조체 '{symbol.Scope.Block?.FunctionName ?? "?"}'",
-            _ => "for 반복"
-        };
-        string code, kind;
-        switch (symbol.Kind)
+        if (occurrence.Symbol is ScriptSymbol symbol)
+            return symbol.Declaration;
+        if (occurrence.Library is LibraryMember member)
+            return Detail(member);
+        if (occurrence.Namespace is NamespaceRef ns)
+            return "namespace " + ns.FullName;
+        return occurrence.Name;
+    }
+
+    static string Detail(LibraryMember member) => member.Kind is LibraryMemberKind.Function
+        ? member.Overloads[0].Label(member.FullName) + (member.Overloads.Count > 1 ? $" (+{member.Overloads.Count - 1})" : "")
+        : $"{member.Type} {member.FullName}";
+
+    static int CompletionKind(Occurrence occurrence)
+    {
+        if (occurrence.Symbol is ScriptSymbol symbol)
         {
-            case SymbolKind.Function:
-                code = Signature(symbol);
-                kind = symbol.Scope.Kind is ScopeKind.Struct ? "구조체 함수" : "함수";
-                break;
-            case SymbolKind.Struct:
-                code = Signature(symbol);
-                kind = "구조체 (호출하면 구조체 값을 만듦)";
-                break;
-            case SymbolKind.Parameter:
-                int index = symbol.Scope.Block?.Parameters.ToList().IndexOf(symbol.Name) ?? -1;
-                code = $"param {symbol.Name}";
-                kind = index >= 0 ? $"파라미터 ({index + 1}번째 인자)" : "파라미터";
-                break;
-            case SymbolKind.Label:
-                code = $"{symbol.Name}:";
-                kind = $"레이블 (goto {symbol.Name} → {where})";
-                break;
-            case SymbolKind.Constant:
-                var constant = symbol.Definitions.FirstOrDefault(d => d.Role is OccurrenceRole.Constant);
-                string value = constant is null ? "?" : document.Lines[constant.Line].Tokens.TakeWhile(t => t != constant.Token).FirstOrDefault(t => t.Type is TokenType.Constant) is SourceToken c ? document.Lines[constant.Line].Text[c.Start..c.End] : "?";
-                code = $"{value} = {symbol.Name}";
-                kind = "상수";
-                break;
-            case SymbolKind.Local:
-                code = $"local {symbol.Name}";
-                kind = "지역 변수";
-                break;
-            case SymbolKind.LoopVariable:
-                code = $"for {symbol.Name}";
-                kind = "for 반복 변수";
-                break;
-            default:
-                code = symbol.Name;
-                kind = "변수";
-                break;
+            return symbol.Kind switch {
+                ScriptSymbolKind.Function => CompletionFunction,
+                ScriptSymbolKind.Namespace => CompletionModule,
+                ScriptSymbolKind.Constant => CompletionConstant,
+                _ => CompletionVariable
+            };
         }
-        return $"```jyuno\n{code}\n```\n*{kind} · {scope} · {where}에서 정의*";
+        if (occurrence.Library is LibraryMember member)
+            return member.Kind switch { LibraryMemberKind.Function => CompletionFunction , LibraryMemberKind.Constant => CompletionConstant , _ => CompletionProperty };
+        return occurrence.Namespace is not null ? CompletionModule : CompletionVariable;
     }
 
     #endregion
@@ -96,29 +95,23 @@ public sealed partial class JyunoLanguageServer
 
     JsonNode? Completion(JyunoDocument document , JsonNode p)
     {
-        var (line_index, column) = ReadPosition(p);
-        if (line_index >= document.Lines.Count)
-            return new JsonArray();
-        var line = document.Lines[line_index];
-        column = Math.Min(column , line.Text.Length);
-        //문자열 안에서는 자동 완성하지 않음
-        foreach (var token in line.Tokens)
-        {
-            if (token.Type is TokenType.Constant && token.Value is string && token.Start < column && column < token.End)
-                return new JsonArray();
-            if (token.Type is TokenType.Error && token.Start < column)
-                return new JsonArray();
-        }
+        var position = ReadPosition(p);
+        if (position.Line >= document.Text.LineCount || document.Tokens.InCommentOrString(position))
+            return new JsonObject { ["isIncomplete"] = false , ["items"] = new JsonArray() };
+        string line = document.Text.Line(position.Line);
+        int column = Math.Min(position.Character , line.Length);
         int start = column;
-        while (start > 0 && Lexer.IsNameChar(line.Text[start - 1]))
+        while (start > 0 && (char.IsLetterOrDigit(line[start - 1]) || line[start - 1] == '_'))
             start--;
-        bool first = line.Text[..start].Trim().Length is 0;
-        var range = Range(line_index , start , line_index , column);
+        var range = Range(new TextRange(new TextPosition(position.Line , start) , new TextPosition(position.Line , column)));
+        string before = line[..start];
 
         JsonArray items = new();
-        HashSet<string> seen = new();
+        HashSet<string> seen = new(StringComparer.Ordinal);
         void add(string label , int kind , string? detail , string? documentation , string sort , string? snippet = null)
         {
+            if (snippet is null && !seen.Add(label))
+                return;
             JsonObject item = new() {
                 ["label"] = label ,
                 ["kind"] = kind ,
@@ -133,61 +126,81 @@ public sealed partial class JyunoLanguageServer
                 item["documentation"] = MarkupContent(documentation);
             items.Add(item);
         }
+        void add_name(Occurrence name , string sort) => add(name.Name , CompletionKind(name) , Detail(name) , Describe(name) , sort);
 
-        if (first)
+        if (before.EndsWith('.'))
         {
-            foreach (var keyword in Keywords.All)
+            // 점 앞의 이름: 네임스페이스면 그 안의 이름, 값이면 그 값의 멤버
+            var (chain, global) = ChainBefore(before[..^1]);
+            var ns = chain.Count > 0 ? document.ResolveNamespace(chain , position , global) : null;
+            if (ns is not null)
             {
-                //param은 func/struct 안, endfunc는 func 안, endstruct는 struct 안에서만
-                ScopeKind? body = line.Scope.Function?.Kind;
-                if (keyword.Type is KeywordType.Param && body is null)
-                    continue;
-                if (keyword.Type is KeywordType.EndFunc && body is not ScopeKind.Function)
-                    continue;
-                if (keyword.Type is KeywordType.EndStruct && body is not ScopeKind.Struct)
-                    continue;
-                add(keyword.Name , CompletionKeyword , "키워드" , keyword.ToMarkdown() , "2");
-                if (snippet_support && keyword.Snippet is string snippet)
-                    add(keyword.Name + " … " + (keyword.Type switch { KeywordType.Func => "endfunc" , KeywordType.Struct => "endstruct" , KeywordType.Ttl => "endttl" , KeywordType.Try => "tried" , _ => "end" }) , CompletionSnippet , "블록" , keyword.ToMarkdown() , "2" , snippet);
+                foreach (var member in document.NamespaceMembers(ns.FullName))
+                    add_name(member , member.Namespace is not null ? "1" : "0");
             }
+            else
+            {
+                Type? type = null;
+                if (chain.Count is 1 && document.ResolveSymbol(chain[0] , position) is ScriptSymbol symbol)
+                    type = symbol.GuessedType;
+                else if (before.TrimEnd('.').EndsWith('"'))
+                    type = typeof(string);
+                foreach (var value in LibraryCatalog.ValueMembers(type))
+                    add(value.Name , CompletionProperty , $"{value.Type} {value.Name}" , value.Summary , "0");
+                foreach (var function in document.Catalog.ExtensionFunctions(type))
+                    add(function.Name , CompletionMethod , Detail(function) , function.ToMarkdown() , "1");
+            }
+            return new JsonObject { ["isIncomplete"] = false , ["items"] = items };
         }
-        foreach (var symbol in document.VisibleSymbols(line_index))
+
+        // :F (함수 값)은 함수만
+        bool function_value = before.EndsWith(':') && !before.EndsWith("::");
+        bool statement_start = before.Trim().Length is 0 || before.TrimEnd().EndsWith('{') || before.TrimEnd().EndsWith(';');
+        foreach (var name in document.VisibleNames(position))
         {
-            if (!seen.Add(symbol.Name))
+            if (function_value && !(name.Symbol?.Kind is ScriptSymbolKind.Function or ScriptSymbolKind.Namespace || name.Library?.Kind is LibraryMemberKind.Function || name.Namespace is not null))
                 continue;
-            int kind = symbol.Kind switch {
-                SymbolKind.Function => CompletionFunction,
-                SymbolKind.Struct => CompletionStruct,
-                SymbolKind.Constant or SymbolKind.Label => CompletionConstant,
-                _ => CompletionVariable
-            };
-            string detail = symbol.Kind is SymbolKind.Function or SymbolKind.Struct ? Signature(symbol) : symbol.Kind switch {
-                SymbolKind.Parameter => "파라미터",
-                SymbolKind.Label => "레이블",
-                SymbolKind.Constant => "상수",
-                SymbolKind.Local => "지역 변수",
-                SymbolKind.LoopVariable => "for 반복 변수",
-                _ => "변수"
-            };
-            add(symbol.Name , kind , detail , DescribeSymbol(document , symbol) , "0");
+            int rank = name.Symbol?.Kind is ScriptSymbolKind.Local or ScriptSymbolKind.Parameter or ScriptSymbolKind.ForVariable or ScriptSymbolKind.CatchVariable ? 0
+                : name.Symbol is not null ? 1 : name.Namespace is not null ? 3 : 2;
+            add_name(name , rank.ToString());
         }
-        foreach (var builtin in Builtins.In(document.Options.Commands))
+        if (!function_value)
         {
-            if (!seen.Add(builtin.Name))
-                continue;
-            int kind = builtin.Kind switch {
-                BuiltinKind.Function => CompletionFunction,
-                BuiltinKind.Constant => CompletionConstant,
-                _ => CompletionVariable
-            };
-            add(builtin.Name , kind , builtin.Signatures.Count > 0 ? builtin.Signatures[0].Label(builtin.Name) : builtin.Name , builtin.ToMarkdown() , "1");
-        }
-        foreach (var host in document.Options.HostNames)
-        {
-            if (seen.Add(host))
-                add(host , CompletionValue , "프로그램이 제공하는 함수/변수" , null , "1");
+            foreach (var (keyword, info) in Keywords.Info)
+            {
+                bool type = Keywords.IsTypeName(keyword);
+                add(keyword , type ? CompletionTypeParameter : CompletionKeyword , type ? "타입" : "키워드" , info.ToMarkdown() , statement_start || type ? "4" : "5");
+                if (snippet_support && statement_start && info.Snippet is string snippet)
+                    add(keyword + " { }" , CompletionSnippet , "블록" , info.ToMarkdown() , "4" , snippet);
+            }
+            foreach (string name in Keywords.GenericTypeNames)
+                add(name , CompletionTypeParameter , "타입" , null , "6");
         }
         return new JsonObject { ["isIncomplete"] = false , ["items"] = items };
+    }
+
+    // 점 앞의 이름 사슬 (Jyuno.String, ::Game.Items)
+    static (List<string> Chain, bool Global) ChainBefore(string text)
+    {
+        List<string> parts = new();
+        int end = text.Length;
+        while (true)
+        {
+            int start = end;
+            while (start > 0 && (char.IsLetterOrDigit(text[start - 1]) || text[start - 1] == '_'))
+                start--;
+            if (start == end)
+                break;
+            parts.Insert(0 , text[start..end]);
+            if (start > 0 && text[start - 1] == '.')
+            {
+                end = start - 1;
+                continue;
+            }
+            bool global = start >= 2 && text[start - 1] == ':' && text[start - 2] == ':';
+            return (parts, global);
+        }
+        return (parts, false);
     }
 
     #endregion
@@ -196,440 +209,549 @@ public sealed partial class JyunoLanguageServer
 
     JsonNode? Hover(JyunoDocument document , JsonNode p)
     {
-        var (line, column) = ReadPosition(p);
-        if (document.NameAt(line , column) is NameOccurrence name)
-        {
-            if (Describe(document , name) is not string text)
-                return null;
-            return new JsonObject { ["contents"] = MarkupContent(text) , ["range"] = Range(name) };
-        }
-        var token = document.TokenAt(line , column);
-        if (token is null)
-            return null;
-        string? content = token.Type switch {
-            TokenType.Keyword => Keywords.Get((KeywordType)token.Value)?.ToMarkdown(),
-            TokenType.Constant => token.Value switch {
-                long => "*정수 (long)*",
-                double => "*실수 (double)*",
-                string s => $"*문자열 (string) · {s.Length}글자*",
-                _ => null
-            },
-            TokenType.Operator => Operators.Describe((string)token.Value),
-            _ => null
-        };
-        if (content is null)
-            return null;
-        return new JsonObject { ["contents"] = MarkupContent(content) , ["range"] = Range(line , token) };
+        var position = ReadPosition(p);
+        if (document.OccurrenceAt(position) is Occurrence occurrence && Describe(occurrence , document) is string text)
+            return new JsonObject { ["contents"] = MarkupContent(text) , ["range"] = Range(occurrence.Range) };
+        if (document.Tokens.Touching(position) is SyntaxToken token && token.Kind is TokenKind.Keyword && Keywords.Info.TryGetValue(token.Token.Text , out var keyword))
+            return new JsonObject { ["contents"] = MarkupContent(keyword.ToMarkdown()) , ["range"] = Range(token.Range) };
+        return null;
     }
+
+    static readonly HashSet<string> boundary_keywords = new() { "return" , "throw" , "if" , "while" , "repeat" , "ttl" , "lock" , "in" , "import" , "else" };
 
     JsonNode? SignatureHelp(JyunoDocument document , JsonNode p)
     {
-        var (line, column) = ReadPosition(p);
-        var call = document.CallAt(line , column);
-        if (call is null)
+        var position = ReadPosition(p);
+        if (document.Tokens.InCommentOrString(position))
             return null;
-        //커서 앞에서 시작한 인자의 개수 (커서가 인자에 붙어 있다면 그 인자를 쓰는 중)
-        int started = call.Arguments.Count(a => a.Start < column);
-        int active = started;
-        if (started > 0 && column <= call.Arguments[started - 1].End)
-            active = started - 1;
-
-        JsonArray signatures = new();
-        if (call.Head.Symbol is Symbol { Kind: SymbolKind.Function or SymbolKind.Struct } symbol)
+        var tokens = document.Tokens.All.Where(t => t.Range.End <= position).ToList();
+        if (tokens.Count is 0)
+            return null;
+        // 커서에서 거꾸로 가며 호출의 시작(문장 시작, 여는 괄호, 대입 등)을 찾음
+        int depth = 0;
+        int head = 0;
+        for (int i = tokens.Count - 1 ; i >= 0 ; i--)
         {
-            var parameters = symbol.FunctionBlock?.Parameters ?? Array.Empty<string>();
-            signatures.Add(new JsonObject {
-                ["label"] = Signature(symbol) ,
-                ["documentation"] = MarkupContent(DescribeSymbol(document , symbol)) ,
-                ["parameters"] = new JsonArray(parameters.Select(name => (JsonNode)new JsonObject { ["label"] = $"({name})" }).ToArray()) ,
-            });
-        }
-        else if (call.Head.Symbol is null && call.Head.Builtin is Builtin { IsFunction: true } builtin)
-        {
-            foreach (var signature in builtin.Signatures)
+            var t = tokens[i];
+            if (i < tokens.Count - 1 && depth == 0 && t.Range.End.Line < tokens[i + 1].Range.Start.Line && !ContinuesLine(t.Kind))
             {
-                signatures.Add(new JsonObject {
-                    ["label"] = signature.Label(builtin.Name) ,
-                    ["documentation"] = MarkupContent(builtin.Description) ,
-                    ["parameters"] = new JsonArray(signature.Parameters.Select(param => (JsonNode)new JsonObject {
-                        ["label"] = $"({param.Name}:{param.Type})"
-                    }).ToArray()) ,
-                });
+                head = i + 1;
+                break;
             }
-        }
-        if (signatures.Count is 0)
-            return null;
-        //인자 개수에 맞는 첫 시그니처 (가변 인자라면 마지막 파라미터를 반복)
-        int chosen = signatures.Count - 1;
-        for (int i = 0 ; i < signatures.Count ; i++)
-        {
-            int count = signatures[i]!["parameters"]!.AsArray().Count;
-            bool variadic = signatures[i]!["label"]!.GetValue<string>().Contains("...");
-            if (active < count || variadic)
+            if (t.Kind is TokenKind.RParen or TokenKind.RBracket or TokenKind.RBrace)
+                depth++;
+            else if (t.Kind is TokenKind.LParen or TokenKind.LBracket or TokenKind.LBrace)
             {
-                chosen = i;
+                if (depth == 0)
+                {
+                    head = i + 1;
+                    break;
+                }
+                depth--;
+            }
+            else if (depth == 0 && (IsAssignment(t.Kind) || t.Kind is TokenKind.Comma or TokenKind.Arrow or TokenKind.NewLine || t.Kind is TokenKind.Keyword && boundary_keywords.Contains(t.Token.Text)))
+            {
+                head = i + 1;
                 break;
             }
         }
-        int parameter_count = signatures[chosen]!["parameters"]!.AsArray().Count;
-        bool repeat = signatures[chosen]!["label"]!.GetValue<string>().Contains("...");
-        int active_parameter = repeat && parameter_count > 0 ? Math.Min(active , parameter_count - 1) : active;
+        if (head >= tokens.Count)
+            return null;
+        // 함수 이름: a.b.c
+        int index = head;
+        bool global = false;
+        if (tokens[index].Kind is TokenKind.ColonColon)
+        {
+            global = true;
+            index++;
+        }
+        List<string> chain = new();
+        while (index < tokens.Count && tokens[index].Kind is TokenKind.Identifier)
+        {
+            chain.Add(tokens[index].Token.Text);
+            if (index + 1 < tokens.Count && tokens[index + 1].Kind is TokenKind.Dot && !tokens[index + 1].Token.SpaceBefore)
+                index += 2;
+            else
+            {
+                index++;
+                break;
+            }
+        }
+        if (chain.Count is 0)
+            return null;
+        // 인자 수: 공백 뒤에 오는 값의 시작 (연산자 뒤는 같은 인자)
+        int args = 0;
+        int nested = 0;
+        for (int i = index ; i < tokens.Count ; i++)
+        {
+            var t = tokens[i];
+            bool opener = t.Kind is TokenKind.LParen or TokenKind.LBracket or TokenKind.LBrace;
+            if (nested == 0 && t.Token.SpaceBefore && !IsOperator(t.Kind) && (i == index || !IsOperator(tokens[i - 1].Kind)))
+                args++;
+            if (opener)
+                nested++;
+            else if (t.Kind is TokenKind.RParen or TokenKind.RBracket or TokenKind.RBrace)
+                nested = Math.Max(0 , nested - 1);
+        }
+        int active = Math.Max(0 , args - 1);
+        var last = tokens[^1];
+        string between = document.Text.Text[document.Text.Offset(last.Range.End)..document.Text.Offset(position)];
+        if (nested == 0 && between.Length > 0 && string.IsNullOrWhiteSpace(between) && !IsOperator(last.Kind))
+            active = args;
+
+        // 이름이 가리키는 함수
+        List<(string Label, List<string> Parameters)> signatures = new();
+        string? documentation = null;
+        int offset = 0;
+        Occurrence? target = null;
+        if (chain.Count is 1)
+            target = global ? null : document.Resolve(chain[0] , position);
+        else if (document.ResolveNamespace(chain.Take(chain.Count - 1).ToList() , position , global) is NamespaceRef ns)
+            target = document.NamespaceMembers(ns.FullName).FirstOrDefault(m => m.Name == chain[^1]);
+        else
+        {
+            // 값의 멤버 호출 (s.Replace "a" "b"): 첫 매개변수는 그 값
+            Type? type = chain.Count is 2 ? document.ResolveSymbol(chain[0] , position)?.GuessedType : null;
+            var functions = document.Catalog.ExtensionFunctions(type).Where(f => f.Name == chain[^1]).ToList();
+            foreach (var function in functions)
+                foreach (var overload in function.Overloads)
+                    signatures.Add((overload.Label(function.FullName), overload.Parameters.Select(x => x.Label).ToList()));
+            documentation = functions.FirstOrDefault()?.Summary;
+            offset = 1;
+        }
+        if (target?.Library is LibraryMember member && member.Kind is LibraryMemberKind.Function)
+        {
+            foreach (var overload in member.Overloads)
+                signatures.Add((overload.Label(member.FullName), overload.Parameters.Select(x => x.Label).ToList()));
+            documentation = member.Summary;
+        }
+        else if (target?.Symbol is { Kind: ScriptSymbolKind.Function , Function: FuncDecl decl } function)
+        {
+            signatures.Add((function.Declaration, decl.Params.Select(x => x.Type is null ? x.Name : $"{x.Type} {x.Name}").ToList()));
+        }
+        if (signatures.Count is 0)
+            return null;
+        active += offset;
+        int best = signatures.FindIndex(s => s.Parameters.Count > active);
+        JsonArray list = new();
+        foreach (var (label, parameters) in signatures)
+        {
+            JsonObject signature = new() {
+                ["label"] = label ,
+                ["parameters"] = new JsonArray(parameters.Select(x => (JsonNode)new JsonObject { ["label"] = x }).ToArray()) ,
+            };
+            if (documentation is not null)
+                signature["documentation"] = MarkupContent(documentation);
+            list.Add(signature);
+        }
         return new JsonObject {
-            ["signatures"] = signatures ,
-            ["activeSignature"] = chosen ,
-            ["activeParameter"] = active_parameter ,
+            ["signatures"] = list ,
+            ["activeSignature"] = Math.Max(0 , best) ,
+            ["activeParameter"] = active ,
         };
     }
 
+    static bool IsAssignment(TokenKind kind) => kind is TokenKind.Assign or TokenKind.PlusAssign or TokenKind.MinusAssign or TokenKind.StarAssign
+        or TokenKind.SlashAssign or TokenKind.PercentAssign or TokenKind.AmpAssign or TokenKind.PipeAssign or TokenKind.CaretAssign
+        or TokenKind.LessLessAssign or TokenKind.GreaterGreaterAssign or TokenKind.QuestionQuestionAssign;
+
+    static bool IsOperator(TokenKind kind) => kind is TokenKind.Plus or TokenKind.Minus or TokenKind.Star or TokenKind.Slash or TokenKind.Percent
+        or TokenKind.Amp or TokenKind.Pipe or TokenKind.Caret or TokenKind.Less or TokenKind.Greater or TokenKind.LessEqual or TokenKind.GreaterEqual
+        or TokenKind.EqualEqual or TokenKind.BangEqual or TokenKind.AmpAmp or TokenKind.PipePipe or TokenKind.QuestionQuestion
+        or TokenKind.LessLess or TokenKind.GreaterGreater or TokenKind.Question or TokenKind.Colon or TokenKind.Dot or TokenKind.QuestionDot;
+
+    static bool ContinuesLine(TokenKind kind) => IsOperator(kind) || IsAssignment(kind) || kind is TokenKind.Comma or TokenKind.Arrow or TokenKind.LParen or TokenKind.LBracket or TokenKind.Bang or TokenKind.Tilde;
+
     #endregion
 
-    #region 정의, 참조, 강조, 심볼
+    #region 정의, 참조, 강조
 
     JsonNode? Definition(JyunoDocument document , JsonNode p)
     {
-        var (line, column) = ReadPosition(p);
-        if (document.NameAt(line , column)?.Symbol is not Symbol symbol)
+        var occurrence = document.OccurrenceAt(ReadPosition(p));
+        var symbol = occurrence?.Symbol ?? occurrence?.Namespace?.Script;
+        if (symbol?.NameRange is not TextRange range)
             return null;
-        string uri = UriOf(p);
-        return new JsonArray(symbol.Definitions.OrderBy(d => d.Line).ThenBy(d => d.Start).Select(d => (JsonNode)Location(uri , d)).ToArray());
+        string uri = symbol.File is string file && (document.Path is null || !string.Equals(file , document.Path , StringComparison.Ordinal))
+            ? new Uri(file).AbsoluteUri
+            : UriOf(p);
+        return Location(uri , range);
+    }
+
+    List<Occurrence> SameTarget(JyunoDocument document , Occurrence occurrence)
+    {
+        if (occurrence.Symbol is ScriptSymbol symbol)
+            return document.Occurrences.Where(o => o.Symbol == symbol).ToList();
+        if (occurrence.Library is LibraryMember member)
+            return document.Occurrences.Where(o => o.Library == member).ToList();
+        if (occurrence.Namespace is NamespaceRef ns)
+            return document.Occurrences.Where(o => o.Namespace?.FullName == ns.FullName).ToList();
+        return new() { occurrence };
     }
 
     JsonNode? References(JyunoDocument document , JsonNode p)
     {
-        var (line, column) = ReadPosition(p);
-        if (document.NameAt(line , column) is not NameOccurrence name)
+        if (document.OccurrenceAt(ReadPosition(p)) is not Occurrence occurrence)
             return null;
-        bool declarations = p["context"]?["includeDeclaration"]?.GetValue<bool>() ?? true;
+        bool declaration = p["context"]?["includeDeclaration"]?.GetValue<bool>() ?? true;
         string uri = UriOf(p);
-        return new JsonArray(document.OccurrencesOf(name)
-            .Where(o => declarations || !o.IsDefinition)
-            .Select(o => (JsonNode)Location(uri , o)).ToArray());
+        JsonArray locations = new();
+        foreach (var o in SameTarget(document , occurrence))
+            if (declaration || !o.IsDeclaration)
+                locations.Add(Location(uri , o.Range));
+        return locations;
     }
 
     JsonNode? DocumentHighlight(JyunoDocument document , JsonNode p)
     {
-        var (line, column) = ReadPosition(p);
-        if (document.NameAt(line , column) is not NameOccurrence name)
+        if (document.OccurrenceAt(ReadPosition(p)) is not Occurrence occurrence)
             return null;
-        return new JsonArray(document.OccurrencesOf(name).Select(o => (JsonNode)new JsonObject {
-            ["range"] = Range(o) ,
-            ["kind"] = o.IsDefinition || o.Role is OccurrenceRole.Deletion ? 3 : 2 ,
-        }).ToArray());
-    }
-
-    JsonNode? DocumentSymbols(JyunoDocument document , JsonNode p)
-    {
-        if (!hierarchical_symbols)
-        {
-            string uri = UriOf(p);
-            JsonArray flat = new();
-            foreach (var symbol in document.Symbols)
-            {
-                foreach (var def in symbol.Kind is SymbolKind.Function or SymbolKind.Struct ? symbol.Definitions.Where(d => d.Role is OccurrenceRole.Function or OccurrenceRole.Struct) : symbol.Definitions.Take(1))
-                {
-                    flat.Add(new JsonObject {
-                        ["name"] = symbol.Name ,
-                        ["kind"] = SymbolKindOf(symbol) ,
-                        ["location"] = Location(uri , def) ,
-                        ["containerName"] = symbol.Scope.Function?.Block?.FunctionName ,
-                    });
-                }
-            }
-            return flat;
-        }
-        return SymbolsIn(document , document.Script);
-    }
-
-    static int SymbolKindOf(Symbol symbol) => symbol.Kind switch {
-        SymbolKind.Function => SymbolFunction,
-        SymbolKind.Struct => SymbolStruct,
-        SymbolKind.Constant => SymbolConstant,
-        SymbolKind.Label => SymbolKey,
-        _ => SymbolVariable
-    };
-
-    //영역(과 그 안의 for 영역)의 심볼들
-    JsonArray SymbolsIn(JyunoDocument document , Scope scope)
-    {
-        JsonArray result = new();
-        IEnumerable<Scope> scopes = document.Scopes.Where(s => s == scope || (s.Kind is ScopeKind.Loop && s.Chain().Skip(1).FirstOrDefault(c => c.Kind is not ScopeKind.Loop) == scope));
-        List<(int Line, int Start, JsonObject Item)> items = new();
-        foreach (var s in scopes)
-        {
-            foreach (var symbol in s.Symbols.Values)
-            {
-                if (symbol.Kind is SymbolKind.Function or SymbolKind.Struct)
-                {
-                    foreach (var def in symbol.Definitions.Where(d => d.Role is OccurrenceRole.Function or OccurrenceRole.Struct))
-                    {
-                        var block = document.Lines[def.Line].Block;
-                        int end_line = block?.EndLine ?? def.Line;
-                        JsonObject item = new() {
-                            ["name"] = symbol.Name ,
-                            ["detail"] = Signature(symbol) ,
-                            ["kind"] = SymbolKindOf(symbol) ,
-                            ["range"] = Range(def.Line , 0 , end_line , document.Lines[end_line].Text.Length) ,
-                            ["selectionRange"] = Range(def) ,
-                        };
-                        if (block?.Scope is Scope inner)
-                            item["children"] = SymbolsIn(document , inner);
-                        items.Add((def.Line , def.Start , item));
-                    }
-                    continue;
-                }
-                var first = symbol.FirstDefinition;
-                if (first is null)
-                    continue;
-                items.Add((first.Line , first.Start , new JsonObject {
-                    ["name"] = symbol.Name ,
-                    ["kind"] = SymbolKindOf(symbol) ,
-                    ["range"] = Range(first.Line , 0 , first.Line , document.Lines[first.Line].Text.Length) ,
-                    ["selectionRange"] = Range(first) ,
-                }));
-            }
-        }
-        foreach (var item in items.OrderBy(i => i.Line).ThenBy(i => i.Start))
-            result.Add(item.Item);
-        return result;
+        JsonArray highlights = new();
+        foreach (var o in SameTarget(document , occurrence))
+            highlights.Add(new JsonObject { ["range"] = Range(o.Range) , ["kind"] = o.IsWrite ? 3 : 2 });
+        return highlights;
     }
 
     #endregion
 
     #region 이름 바꾸기
 
+    static readonly Regex identifier = new(@"^[\p{L}_][\p{L}\p{Nd}_]*$" , RegexOptions.CultureInvariant);
+
+    // 이 문서가 선언한 스크립트 기호만 바꿀 수 있음
+    static ScriptSymbol? Renamable(JyunoDocument document , Occurrence? occurrence)
+    {
+        var symbol = occurrence?.Symbol ?? occurrence?.Namespace?.Script;
+        if (symbol is null || symbol.IsImported && symbol.File != document.Path)
+            return null;
+        if (occurrence!.Namespace is { Library: not null })
+            return null;
+        return symbol;
+    }
+
     JsonNode? PrepareRename(JyunoDocument document , JsonNode p)
     {
-        var (line, column) = ReadPosition(p);
-        if (document.NameAt(line , column) is not { Symbol: not null } name)
+        var occurrence = document.OccurrenceAt(ReadPosition(p));
+        if (Renamable(document , occurrence) is null)
             return null;
-        return new JsonObject { ["range"] = Range(name) , ["placeholder"] = name.Name };
+        return new JsonObject { ["range"] = Range(occurrence!.Range) , ["placeholder"] = occurrence.Name };
     }
 
     JsonNode? Rename(JsonNode? p , out string? error)
     {
         error = null;
         string uri = UriOf(p!);
-        if (!documents.TryGetValue(uri , out var text))
+        if (!documents.TryGetValue(uri , out var text_document))
             return null;
-        var document = text.Analyze(options);
-        var (line, column) = ReadPosition(p!);
-        string new_name = p!["newName"]!.GetValue<string>();
-        if (document.NameAt(line , column) is not { Symbol: Symbol symbol })
+        var document = text_document.Analyze(options , generation);
+        var occurrence = document.OccurrenceAt(ReadPosition(p!));
+        if (Renamable(document , occurrence) is null)
         {
-            error = "내장 명령어나 프로그램이 제공하는 이름은 바꿀수 없습니다.";
-            return null;
-        }
-        if (!Lexer.IsValidName(new_name))
-        {
-            error = $"'{new_name}'은/는 Jyuno 이름으로 쓸수 없습니다. (공백, 따옴표, 연산자 기호, 키워드, 숫자로 시작하는 이름은 쓸수 없습니다)";
+            error = "이 문서에서 선언한 이름만 바꿀 수 있습니다.";
             return null;
         }
-        JsonArray edits = new(symbol.Occurrences.Select(o => (JsonNode)new JsonObject {
-            ["range"] = Range(o) ,
-            ["newText"] = new_name ,
-        }).ToArray());
-        //구조체 값의 멤버 이름(p.x, p.x = 1)도 점 앞부분을 같이 바꿈 (바꾸지 않으면 p를 q로 바꾼 뒤 p.x가 없는 이름이 됨)
-        foreach (NameOccurrence member in MemberNamesOf(document , symbol))
+        string name = p!["newName"]!.GetValue<string>();
+        if (!identifier.IsMatch(name) || Keywords.All.Contains(name))
         {
-            edits.Add(new JsonObject {
-                ["range"] = Range(member.Line , member.Start , member.Line , member.Start + symbol.Name.Length) ,
-                ["newText"] = new_name ,
-            });
+            error = $"'{name}'은(는) 이름으로 쓸 수 없습니다.";
+            return null;
         }
+        JsonArray edits = new();
+        foreach (var o in SameTarget(document , occurrence!))
+            edits.Add(new JsonObject { ["range"] = Range(o.Range) , ["newText"] = name });
         return new JsonObject { ["changes"] = new JsonObject { [uri] = edits } };
-    }
-
-    //symbol.(멤버) 형식의 이름 중 점 앞부분이 symbol인 것 (가장 긴 앞부분부터 찾음, 분석기의 member_owner와 같음)
-    static IEnumerable<NameOccurrence> MemberNamesOf(JyunoDocument document , Symbol symbol)
-    {
-        string prefix = symbol.Name + ".";
-        foreach (NameOccurrence occurrence in document.Names)
-        {
-            if (!occurrence.Name.StartsWith(prefix , StringComparison.Ordinal))
-                continue;
-            if (occurrence.MemberOf is not null)
-            {
-                if (occurrence.MemberOf == symbol)
-                    yield return occurrence;
-                continue;
-            }
-            //p.x = 1처럼 이름 자체가 정의된 경우: 보이는 영역에서 점 앞부분이 가리키는 이름
-            string name = occurrence.Name;
-            for (int dot = name.LastIndexOf('.') ; dot > 0 ; dot = name.LastIndexOf('.' , dot - 1))
-            {
-                Symbol? owner = occurrence.Scope.Chain().Select(s => s.Symbols.GetValueOrDefault(name[..dot])).FirstOrDefault(s => s is not null);
-                if (owner is null)
-                    continue;
-                if (owner == symbol)
-                    yield return occurrence;
-                break;
-            }
-        }
     }
 
     #endregion
 
-    #region 접기, 포맷팅, 의미 토큰, 빠른 수정
+    #region 문서 기호, 접기, 정리
+
+    JsonNode? DocumentSymbols(JyunoDocument document , JsonNode p)
+    {
+        var own = document.Symbols.Where(s => !s.IsImported || s.File == document.Path).Where(s => s.NameRange is not null).ToList();
+        var top = own.Where(s => s.Kind is ScriptSymbolKind.Namespace or ScriptSymbolKind.Function or ScriptSymbolKind.Global or ScriptSymbolKind.Constant && s.Owner is null).ToList();
+        int kind(ScriptSymbol s) => s.Kind switch {
+            ScriptSymbolKind.Namespace => SymbolNamespace,
+            ScriptSymbolKind.Function => SymbolFunction,
+            ScriptSymbolKind.Constant => SymbolConstant,
+            _ => SymbolVariable
+        };
+        TextRange full(ScriptSymbol s)
+        {
+            var range = s.NameRange!.Value;
+            if (s.Function?.Body is BlockStmt body && document.Tokens.At(body.End) is SyntaxToken close)
+            {
+                var start = document.Tokens.At(s.Function.Pos)?.Range.Start ?? range.Start;
+                return new TextRange(start < range.Start ? start : range.Start , close.Range.End);
+            }
+            return range;
+        }
+        if (!hierarchical_symbols)
+        {
+            JsonArray flat = new();
+            foreach (var s in top)
+                flat.Add(new JsonObject {
+                    ["name"] = s.Name ,
+                    ["kind"] = kind(s) ,
+                    ["location"] = Location(UriOf(p) , full(s)) ,
+                    ["containerName"] = s.Namespace ,
+                });
+            return flat;
+        }
+        JsonObject node(ScriptSymbol s) => new() {
+            ["name"] = s.Name ,
+            ["detail"] = s.Kind is ScriptSymbolKind.Namespace ? "" : s.Declaration ,
+            ["kind"] = kind(s) ,
+            ["range"] = Range(full(s)) ,
+            ["selectionRange"] = Range(s.NameRange!.Value) ,
+            ["children"] = new JsonArray() ,
+        };
+        Dictionary<string , JsonObject> namespaces = new(StringComparer.Ordinal);
+        JsonArray roots = new();
+        foreach (var s in top.Where(s => s.Kind is ScriptSymbolKind.Namespace).OrderBy(s => s.FullName.Count(c => c == '.')))
+        {
+            var item = node(s);
+            namespaces[s.FullName] = item;
+            (s.Namespace.Length > 0 && namespaces.TryGetValue(s.Namespace , out var parent) ? parent["children"]!.AsArray() : roots).Add(item);
+        }
+        foreach (var s in top.Where(s => s.Kind is not ScriptSymbolKind.Namespace).OrderBy(s => s.NameRange!.Value.Start))
+        {
+            var item = node(s);
+            (s.Namespace.Length > 0 && namespaces.TryGetValue(s.Namespace , out var parent) ? parent["children"]!.AsArray() : roots).Add(item);
+        }
+        return roots;
+    }
 
     JsonNode? FoldingRanges(JyunoDocument document , JsonNode p)
     {
         JsonArray ranges = new();
-        void add(int start , int end)
+        foreach (var block in document.Blocks())
+            if (block.End.Line > block.Start.Line + 0 && block.End.Line - 1 > block.Start.Line - 1 && block.End.Line > block.Start.Line)
+                ranges.Add(new JsonObject { ["startLine"] = block.Start.Line , ["endLine"] = Math.Max(block.Start.Line , block.End.Line - 1) });
+        // 여러 줄 주석과 이어진 한 줄 주석
+        var comments = document.Tokens.Comments;
+        for (int i = 0 ; i < comments.Count ; i++)
         {
-            if (end > start)
-                ranges.Add(new JsonObject { ["startLine"] = start , ["endLine"] = end , ["kind"] = "region" });
-        }
-        foreach (var block in document.Blocks)
-        {
-            int last = block.IsClosed ? block.CloseLine - 1 : block.EndLine;
-            //if의 else, try의 catch에서 나눠서 접음
-            int middle = block.ElseLine >= 0 ? block.ElseLine : block.CatchLine;
-            if (middle >= 0)
+            var comment = comments[i];
+            if (comment.Block)
             {
-                add(block.OpenLine , middle - 1);
-                add(middle , last);
+                if (comment.Range.IsMultiLine)
+                    ranges.Add(new JsonObject { ["startLine"] = comment.Range.Start.Line , ["endLine"] = comment.Range.End.Line , ["kind"] = "comment" });
+                continue;
             }
-            else
-                add(block.OpenLine , last);
+            int j = i;
+            while (j + 1 < comments.Count && !comments[j + 1].Block && comments[j + 1].Range.Start.Line == comments[j].Range.Start.Line + 1)
+                j++;
+            if (j > i)
+                ranges.Add(new JsonObject { ["startLine"] = comment.Range.Start.Line , ["endLine"] = comments[j].Range.Start.Line , ["kind"] = "comment" });
+            i = j;
+        }
+        // 이어진 using, import 줄
+        var heads = document.Syntax.Statements.Where(s => s is UsingStmt or ImportStmt).Select(s => s.Pos.Line - 1).ToList();
+        for (int i = 0 ; i < heads.Count ; i++)
+        {
+            int j = i;
+            while (j + 1 < heads.Count && heads[j + 1] == heads[j] + 1)
+                j++;
+            if (j > i)
+                ranges.Add(new JsonObject { ["startLine"] = heads[i] , ["endLine"] = heads[j] , ["kind"] = "imports" });
+            i = j;
         }
         return ranges;
     }
 
     JsonNode? Formatting(JyunoDocument document , JsonNode p)
     {
-        int tab_size = p["options"]?["tabSize"]?.GetValue<int>() ?? 4;
-        bool spaces = p["options"]?["insertSpaces"]?.GetValue<bool>() ?? false;
-        return new JsonArray(Formatter.Format(document , tab_size , spaces).Select(edit => (JsonNode)new JsonObject {
-            ["range"] = Range(edit.Line , 0 , edit.Line , document.Lines[edit.Line].Text.Length) ,
-            ["newText"] = edit.NewText ,
-        }).ToArray());
+        int tab = p["options"]?["tabSize"]?.GetValue<int>() ?? 4;
+        bool spaces = p["options"]?["insertSpaces"]?.GetValue<bool>() ?? true;
+        string text = document.Text.Text;
+        string formatted = Formatter.Format(text , new FormatOptions(tab , !spaces));
+        if (formatted == text)
+            return new JsonArray();
+        var end = document.Text.Position(text.Length);
+        return new JsonArray(new JsonObject {
+            ["range"] = Range(new TextRange(new TextPosition(0 , 0) , end)) ,
+            ["newText"] = formatted ,
+        });
     }
 
-    /// <summary>의미 토큰 (LSP 형식으로 인코딩하기 전): (줄, 시작, 길이, 종류, 수식자)</summary>
-    public static IEnumerable<(int Line, int Start, int Length, int Type, int Modifiers)> ClassifyTokens(JyunoDocument document)
-    {
-        const int Keyword = 0, Function = 1, Variable = 2, Parameter = 3, String = 4, Number = 5, Operator = 6, Label = 7, Struct = 8;
-        const int Declaration = 1, Readonly = 2, DefaultLibrary = 4;
-        foreach (var line in document.Lines)
-        {
-            foreach (var token in line.Tokens)
-            {
-                switch (token.Type)
-                {
-                    case TokenType.Keyword:
-                        yield return (line.Index , token.Start , token.Length , Keyword , 0);
-                        break;
-                    case TokenType.Constant:
-                        yield return (line.Index , token.Start , token.Length , token.Value is string ? String : Number , 0);
-                        break;
-                    case TokenType.Prefix:
-                    case TokenType.Operator:
-                        yield return (line.Index , token.Start , token.Length , Operator , 0);
-                        break;
-                    case TokenType.Name:
-                        var name = line.Names.FirstOrDefault(n => n.Token == token);
-                        if (name is null)
-                            break;
-                        int modifiers = name.IsDefinition ? Declaration : 0;
-                        int type = Variable;
-                        if (name.Symbol is Symbol symbol)
-                        {
-                            switch (symbol.Kind)
-                            {
-                                case SymbolKind.Function: type = Function; break;
-                                case SymbolKind.Struct: type = Struct; break;
-                                case SymbolKind.Parameter: type = Parameter; break;
-                                case SymbolKind.Label: type = Label; break;
-                                case SymbolKind.Constant: modifiers |= Readonly; break;
-                            }
-                        }
-                        else if (name.Builtin is Builtin builtin)
-                        {
-                            modifiers |= DefaultLibrary;
-                            if (builtin.IsFunction)
-                                type = Function;
-                            else if (builtin.Kind is BuiltinKind.Constant)
-                                modifiers |= Readonly;
-                        }
-                        else if (name.IsHostName && name.Role is OccurrenceRole.Call)
-                            type = Function;
-                        yield return (line.Index , token.Start , token.Length , type , modifiers);
-                        break;
-                }
-            }
-        }
-    }
+    #endregion
+
+    #region 의미 토큰
 
     JsonNode? SemanticTokens(JyunoDocument document , JsonNode p)
     {
+        List<(int Line, int Start, int Length, int Type, int Modifiers)> items = new();
+        int type(string name) => Array.IndexOf(SemanticTokenTypes , name);
+        const int declaration = 1, @readonly = 2, library = 4;
+        Dictionary<TextPosition , Occurrence> occurrences = new();
+        foreach (var o in document.Occurrences)
+            occurrences.TryAdd(o.Range.Start , o);
+        foreach (var token in document.Tokens.All)
+        {
+            int t = -1, m = 0;
+            switch (token.Kind)
+            {
+                case TokenKind.Keyword:
+                    t = Keywords.IsTypeName(token.Token.Text) ? type("type") : type("keyword");
+                    break;
+                case TokenKind.Integer or TokenKind.Real:
+                    t = type("number");
+                    break;
+                case TokenKind.String or TokenKind.Char:
+                    t = type("string");
+                    break;
+                case TokenKind.Identifier:
+                    if (occurrences.TryGetValue(token.Range.Start , out var o))
+                    {
+                        if (o.Symbol is ScriptSymbol s)
+                        {
+                            t = s.Kind switch {
+                                ScriptSymbolKind.Namespace => type("namespace"),
+                                ScriptSymbolKind.Function => type("function"),
+                                ScriptSymbolKind.Parameter => type("parameter"),
+                                _ => type("variable")
+                            };
+                            if (s.Kind is ScriptSymbolKind.Constant)
+                                m |= @readonly;
+                        }
+                        else if (o.Library is LibraryMember member)
+                        {
+                            t = member.Kind is LibraryMemberKind.Function ? type("function") : type("property");
+                            if (member.Kind is LibraryMemberKind.Constant || member.ReadOnly)
+                                m |= @readonly;
+                            if (!member.Host)
+                                m |= library;
+                        }
+                        else if (o.Namespace is NamespaceRef ns)
+                        {
+                            t = type("namespace");
+                            if (ns.Script is null)
+                                m |= library;
+                        }
+                        else if (o.IsValueMember)
+                        {
+                            t = o.Candidates.Count > 0 ? type("method") : type("property");
+                            if (o.Candidates.Count > 0)
+                                m |= library;
+                        }
+                        if (o.IsDeclaration)
+                            m |= declaration;
+                    }
+                    else if (Keywords.GenericTypeNames.Contains(token.Token.Text))
+                        t = type("type");
+                    break;
+                case TokenKind.NewLine or TokenKind.LParen or TokenKind.RParen or TokenKind.LBracket or TokenKind.RBracket
+                    or TokenKind.LBrace or TokenKind.RBrace or TokenKind.Comma or TokenKind.Dot:
+                    break;
+                default:
+                    t = type("operator");
+                    break;
+            }
+            if (t >= 0)
+                items.Add((token.Range.Start.Line, token.Range.Start.Character, token.End - token.Start, t, m));
+        }
+        foreach (var comment in document.Tokens.Comments)
+        {
+            for (int line = comment.Range.Start.Line ; line <= comment.Range.End.Line ; line++)
+            {
+                int start = line == comment.Range.Start.Line ? comment.Range.Start.Character : 0;
+                int end = line == comment.Range.End.Line ? comment.Range.End.Character : document.Text.Line(line).Length;
+                if (end > start)
+                    items.Add((line, start, end - start, type("comment"), 0));
+            }
+        }
+        items.Sort((a , b) => a.Line != b.Line ? a.Line.CompareTo(b.Line) : a.Start.CompareTo(b.Start));
         JsonArray data = new();
         int previous_line = 0, previous_start = 0;
-        foreach (var (line, start, length, type, modifiers) in ClassifyTokens(document))
+        foreach (var (line, start, length, t, m) in items)
         {
+            if (length <= 0)
+                continue;
             int delta_line = line - previous_line;
-            int delta_start = delta_line is 0 ? start - previous_start : start;
+            int delta_start = delta_line == 0 ? start - previous_start : start;
+            if (delta_line == 0 && delta_start < 0)
+                continue;
             data.Add(delta_line);
             data.Add(delta_start);
             data.Add(length);
-            data.Add(type);
-            data.Add(modifiers);
+            data.Add(t);
+            data.Add(m);
             previous_line = line;
             previous_start = start;
         }
         return new JsonObject { ["data"] = data };
     }
 
+    #endregion
+
+    #region 빠른 수정
+
+    static readonly Regex undefined_name = new(@"^'(?<name>[^']+)'이\(가\) 정의되지 않았습니다\." , RegexOptions.CultureInvariant);
+
     JsonNode? CodeActions(JyunoDocument document , JsonNode p)
     {
-        string uri = UriOf(p);
         JsonArray actions = new();
-        foreach (var node in p["context"]?["diagnostics"]?.AsArray() ?? new JsonArray())
+        string uri = UriOf(p);
+        var requested = ReadRange(p["range"]!);
+        foreach (var diagnostic in document.Diagnostics)
         {
-            if (node is not JsonObject diagnostic)
+            if (diagnostic.Range.End < requested.Start || diagnostic.Range.Start > requested.End)
                 continue;
-            string? code = diagnostic["code"]?.ToString();
-            int line = diagnostic["range"]!["start"]!["line"]!.GetValue<int>();
-            int start = diagnostic["range"]!["start"]!["character"]!.GetValue<int>();
-            int end = diagnostic["range"]!["end"]!["character"]!.GetValue<int>();
-            if (line < 0 || line >= document.Lines.Count)
+            var match = undefined_name.Match(diagnostic.Message);
+            if (!match.Success)
                 continue;
-            var info = document.Lines[line];
-            //문서가 바뀐 뒤에 온 요청 등 범위가 줄을 벗어나면 고치지 않음 (오류 응답 대신 빈 목록)
-            if (start < 0 || end < start || end > info.Text.Length)
-                continue;
-            string? title = null;
-            int from = start, to = end;
-            switch (code)
+            string name = match.Groups["name"].Value;
+            // 이 이름을 가진 라이브러리 네임스페이스를 using하면 해결됨
+            foreach (string ns in NamespacesContaining(document.Catalog.Root , name).Where(n => !document.Usings.Contains(n)).Take(3))
             {
-                //함수를 인자로 사용: (f)
-                case DiagnosticCodes.FunctionAsValue:
-                    title = $"괄호로 감싸서 '{info.Text[start..end]}'의 호출 결과를 사용";
-                    break;
-                //if f a b → if (f a b)
-                case DiagnosticCodes.KeywordArguments when info.Tokens.Count > 1 && info.Tokens[1].Type is TokenType.Name && end > start:
-                    from = info.Tokens[1].Start;
-                    title = $"괄호로 감싸서 '{info.Tokens[1].Value}'의 호출 결과를 사용";
-                    break;
+                var at = UsingInsertPosition(document);
+                actions.Add(new JsonObject {
+                    ["title"] = $"using {ns} 추가" ,
+                    ["kind"] = "quickfix" ,
+                    ["isPreferred"] = ns == "Jyuno" ,
+                    ["diagnostics"] = new JsonArray(new JsonObject {
+                        ["range"] = Range(diagnostic.Range) ,
+                        ["severity"] = (int)diagnostic.Severity ,
+                        ["code"] = diagnostic.Code ,
+                        ["source"] = "jyuno" ,
+                        ["message"] = diagnostic.Message ,
+                    }) ,
+                    ["edit"] = new JsonObject {
+                        ["changes"] = new JsonObject {
+                            [uri] = new JsonArray(new JsonObject {
+                                ["range"] = Range(new TextRange(at , at)) ,
+                                ["newText"] = $"using {ns}\n" ,
+                            }) ,
+                        } ,
+                    } ,
+                });
             }
-            if (title is null || to > info.Text.Length)
-                continue;
-            string replaced = "(" + info.Text[from..to] + ")";
-            actions.Add(new JsonObject {
-                ["title"] = title ,
-                ["kind"] = "quickfix" ,
-                ["diagnostics"] = new JsonArray(diagnostic.DeepClone()) ,
-                ["isPreferred"] = true ,
-                ["edit"] = new JsonObject {
-                    ["changes"] = new JsonObject {
-                        [uri] = new JsonArray(new JsonObject {
-                            ["range"] = Range(line , from , line , to) ,
-                            ["newText"] = replaced ,
-                        })
-                    }
-                } ,
-            });
         }
         return actions;
+    }
+
+    static IEnumerable<string> NamespacesContaining(LibraryNamespace root , string name)
+    {
+        Stack<LibraryNamespace> stack = new();
+        stack.Push(root);
+        List<string> found = new();
+        while (stack.Count > 0)
+        {
+            var ns = stack.Pop();
+            if (!ns.IsRoot && (ns.Members.ContainsKey(name) || ns.Namespaces.ContainsKey(name)))
+                found.Add(ns.FullName);
+            foreach (var inner in ns.Namespaces.Values)
+                stack.Push(inner);
+        }
+        return found.OrderBy(n => n.Count(c => c == '.')).ThenBy(n => n , StringComparer.Ordinal);
+    }
+
+    // 마지막 using 다음 줄 (없으면 맨 위)
+    static TextPosition UsingInsertPosition(JyunoDocument document)
+    {
+        var last = document.Syntax.Statements.OfType<UsingStmt>().LastOrDefault();
+        return last is null ? new TextPosition(0 , 0) : new TextPosition(last.Pos.Line , 0);
     }
 
     #endregion

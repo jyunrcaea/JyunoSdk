@@ -1,10 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Jyuno 코드 분석기 (토큰, 블록 구조, 이름 해석, 진단, 내장 명령어 문서) -->
+  <!-- Jyuno 2.0 코드 분석기 (토큰, 이름 찾기, 컴파일러 진단, 포맷터, 라이브러리 목록과 문서) -->
   <PropertyGroup>
     <RootNamespace>JyunoSdk.Analysis</RootNamespace>
     <PackageId>JyunoSdk.Analysis</PackageId>
-    <Description>Analyzes Jyuno scripts without running them (tokens, block structure, name resolution, diagnostics, formatting).</Description>
+    <Description>Analyzes Jyuno 2.0 scripts without running them (tokens, name resolution, compiler diagnostics, formatting, library catalog).</Description>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(JyunoSource)' == ''">
