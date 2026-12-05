@@ -63,7 +63,7 @@ public sealed class JyunoDocument
     {
         List<Diagnostic> syntax_errors = new();
         Tokens = SyntaxTokens.Scan(Text);
-        Syntax = Parser.Parse(Text.Text , Path , syntax_errors);
+        Syntax = Parser.Parse(Text.Text , Path , syntax_errors , Catalog.ScriptTypeNames);
         binder = new Binder(Text , Tokens , Catalog , Options , Path);
         try
         {

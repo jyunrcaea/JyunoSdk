@@ -76,6 +76,34 @@ public class DiagnosticTests
     }
 
     [Fact]
+    public void StandardApisOfPreview4AreKnown()
+    {
+        var document = JyunoDocument.Analyze("""
+            using Jyuno
+            StringBuilder sb
+            sb.Append (String.Format "{0:F2}" 1.5)
+            DateTime d = DateTime.New 2024 1 2
+            ages = ["a": 1]
+            ages["b"] = 2
+            big = 10n * (bigint)ages.Count
+            j = Json.Parse "[1, 2]"
+            List<int> xs = Json.Deserialize "[3]"
+            rng = Random.New 42
+            xs.Shuffle rng
+            Console.WriteLine (Hash.Sha256 (Base64.Encode sb.ToString))
+            """ , new AnalyzerOptions { Libraries = JyunoLibraries.All });
+        Assert.Empty(document.Diagnostics);
+        var catalog = LibraryCatalog.Create(JyunoLibraries.None);
+        Assert.Contains("StringBuilder" , catalog.ScriptTypeNames);
+        Assert.Contains("DateTime" , catalog.ScriptTypeNames);
+        var deserialize = catalog.FindNamespace("Jyuno.Json")!.Members["Deserialize"];
+        Assert.All(deserialize.Overloads , o => Assert.Single(o.Parameters));    // 타입 모양(TypeShape)은 보이지 않음
+        Assert.Equal("Random" , catalog.FindNamespace("Jyuno.Random")!.Members["New"].Overloads[0].ReturnType);
+        Assert.Contains("bigint" , Keywords.Info.Keys);
+        Assert.Contains("class" , Keywords.Info.Keys);
+    }
+
+    [Fact]
     public void LibrariesFollowOptions()
     {
         const string code = "using Jyuno\nConsole.WriteLine 1\nt = Thread { }\n";
@@ -311,8 +339,8 @@ public class CatalogTests
     public void FindsEveryJyunoLibraryClass()
     {
         // Jyuno의 라이브러리 클래스 이름이 바뀌면 여기서 알 수 있음
-        Assert.Equal(11 , LibraryCatalog.LibraryTypes(JyunoLibraries.All).Count);
-        Assert.Equal(5 , LibraryCatalog.LibraryTypes(JyunoLibraries.None).Count);
+        Assert.Equal(30 , LibraryCatalog.LibraryTypes(JyunoLibraries.All).Count);
+        Assert.Equal(20 , LibraryCatalog.LibraryTypes(JyunoLibraries.None).Count);
     }
 
     [Fact]

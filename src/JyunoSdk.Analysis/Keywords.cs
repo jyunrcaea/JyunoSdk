@@ -22,10 +22,24 @@ public static class Keywords
         ["int"] = typeof(int), ["uint"] = typeof(uint), ["long"] = typeof(long), ["ulong"] = typeof(ulong),
         ["float"] = typeof(float), ["double"] = typeof(double), ["decimal"] = typeof(decimal),
         ["char"] = typeof(char), ["bool"] = typeof(bool), ["string"] = typeof(string), ["object"] = typeof(object),
+        ["bigint"] = typeof(System.Numerics.BigInteger),
     };
 
     /// <summary>키워드가 아니지만 타입 자리에 쓰는 이름</summary>
-    public static readonly IReadOnlyList<string> GenericTypeNames = new[] { "List" , "Func" , "Action" , "Error" };
+    public static readonly IReadOnlyList<string> GenericTypeNames = new[] {
+        "List" , "Func" , "Action" , "Error" ,
+        "Dictionary" , "HashSet" , "Queue" , "Stack" , "PriorityQueue" , "KeyValuePair" ,
+        "DateTime" , "TimeSpan" , "Stopwatch" , "JsonValue" , "StringBuilder" , "Random" ,
+    };
+
+    /// <summary>라이브러리 타입 이름 → .NET 타입 (제네릭은 정의)</summary>
+    public static readonly IReadOnlyDictionary<string , Type> LibraryTypes = new Dictionary<string , Type> {
+        ["Dictionary"] = typeof(Dictionary<,>), ["HashSet"] = typeof(HashSet<>), ["Queue"] = typeof(Queue<>), ["Stack"] = typeof(Stack<>),
+        ["PriorityQueue"] = typeof(Jyuno.Library.PriorityQueue<,>), ["KeyValuePair"] = typeof(KeyValuePair<,>),
+        ["DateTime"] = typeof(DateTime), ["TimeSpan"] = typeof(TimeSpan), ["Stopwatch"] = typeof(System.Diagnostics.Stopwatch),
+        ["JsonValue"] = typeof(Jyuno.Library.JsonValue), ["StringBuilder"] = typeof(System.Text.StringBuilder),
+        ["Random"] = typeof(Jyuno.Library.SeededRandom),
+    };
 
     public static bool IsTypeName(string word) => TypeNames.ContainsKey(word) || word is "void" or "auto";
 
@@ -59,5 +73,10 @@ public static class Keywords
         new("true" , "bool 참 값입니다."),
         new("false" , "bool 거짓 값입니다."),
         new("null" , "값이 없음을 나타냅니다. 물음표가 붙은 타입(`int?`, `string?`)에만 넣을 수 있습니다."),
+        new("class" , "클래스를 선언합니다. 본문이 생성자이고, 메서드는 가상 함수입니다. `base = 부모 인자`로 상속합니다." , "class Animal { sound =>\n    string Sound = sound\n    void Speak { Console.WriteLine Sound }\n}" , "class ${1:Name} { ${2:args} =>\n\t$0\n}"),
+        new("struct" , "구조체를 선언합니다. 대입하거나 넘길 때 복사되는 값 타입입니다." , "struct Point { x, y =>\n    int X = x\n    int Y = y\n}" , "struct ${1:Name} { ${2:args} =>\n\t$0\n}"),
+        new("interface" , "인터페이스를 선언합니다. 메서드의 모양만 적고, 클래스가 `this IShape`로 구현합니다." , "interface IShape {\n    double Area\n}" , "interface ${1:Name} {\n\t$0\n}"),
+        new("base" , "클래스 본문에서 `base = 부모 인자`로 부모 클래스를 만들고, 메서드 안에서 `base.M`으로 부모의 메서드를 부릅니다."),
+        new("this" , "메서드와 생성자 안에서 지금 객체를 가리킵니다. 본문의 `this IA IB`는 구현(인터페이스는 상속)할 인터페이스입니다." , "class Dog {\n    this IShow\n    string Show { return \"dog\" }\n}"),
     }.Concat(TypeNames.Keys.Select(name => new KeywordInfo(name , $"기본 타입 `{name}` (.NET `{TypeNames[name].Name}`)" , $"{name} x"))).ToDictionary(k => k.Name);
 }

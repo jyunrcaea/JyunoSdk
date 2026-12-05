@@ -8,12 +8,12 @@ namespace JyunoSdk.Analysis;
 [Flags]
 public enum JyunoLibraries
 {
-    /// <summary>항상 있는 것만 (String, Char, Convert, List, Array, Add, Sub)</summary>
+    /// <summary>항상 있는 것만 (String, Char, Convert, List, Array, 컬렉션, BigInt, Json, DateTime, StringBuilder, Base64, Hash, 시드 Random, Add, Sub)</summary>
     None = 0,
     Console = 1,
     Math = 2,
     Random = 4,
-    /// <summary>Jyuno.Wait</summary>
+    /// <summary>Jyuno.Wait, DateTime.Now, Stopwatch</summary>
     Time = 8,
     /// <summary>Jyuno.Thread, Jyuno.Threading</summary>
     Thread = 16,
@@ -193,14 +193,21 @@ public sealed class LibraryNamespace
 public sealed class LibraryCatalog
 {
     public LibraryNamespace Root { get; } = new("" , null);
+    /// <summary>라이브러리가 타입 이름으로 쓰게 한 것 (<c>Dictionary</c>, <c>DateTime</c>, <c>StringBuilder</c> 등)</summary>
+    public HashSet<string> ScriptTypeNames { get; } = new(StringComparer.Ordinal);
 
     // Jyuno 라이브러리 묶음과 그 정적 클래스 (Jyuno.Library 네임스페이스)
-    static readonly string[] essentials = { "StringLibrary" , "CharLibrary" , "ConvertLibrary" , "ListLibrary" , "ArrayLibrary" };
+    static readonly string[] essentials = {
+        "StringLibrary" , "CharLibrary" , "ConvertLibrary" , "ListLibrary" , "ArrayLibrary" ,
+        "DictionaryLibrary" , "KeyValuePairLibrary" , "HashSetLibrary" , "QueueLibrary" , "StackLibrary" , "PriorityQueueLibrary" ,
+        "BigIntLibrary" , "JsonLibrary" , "JsonValueLibrary" , "DateTimeLibrary" , "TimeSpanLibrary" ,
+        "StringBuilderLibrary" , "Base64Library" , "HashLibrary" , "SeededRandomLibrary" ,
+    };
     static readonly (JyunoLibraries Library, string[] Classes)[] optional = {
         (JyunoLibraries.Console, new[] { "ConsoleLibrary" }),
         (JyunoLibraries.Math, new[] { "MathLibrary" }),
-        (JyunoLibraries.Random, new[] { "RandomLibrary" }),
-        (JyunoLibraries.Time, new[] { "TimeLibrary" }),
+        (JyunoLibraries.Random, new[] { "RandomLibrary" , "ShuffleLibrary" , "GuidLibrary" }),
+        (JyunoLibraries.Time, new[] { "TimeLibrary" , "ClockLibrary" , "StopwatchLibrary" }),
         (JyunoLibraries.Thread, new[] { "ThreadLibrary" , "ThreadingLibrary" }),
     };
 
@@ -268,6 +275,10 @@ public sealed class LibraryCatalog
         foreach (var ext in type.GetCustomAttributes<JyunoExtendsAttribute>())
             if (!ns.ExtendedTypes.Contains(ext.Type))
                 ns.ExtendedTypes.Add(ext.Type);
+        // 제네릭이 아닌 타입 이름은 파서가 선언(`DateTime d`)으로 읽도록 넘김 (Jyuno 런타임과 같은 규칙)
+        foreach (var named in type.GetCustomAttributes<JyunoTypeAttribute>())
+            if (!named.Type.IsGenericTypeDefinition)
+                ScriptTypeNames.Add(named.Name ?? named.Type.Name);
         bool pure_class = type.GetCustomAttribute<PureAttribute>() is not null;
         var nullability = new NullabilityInfoContext();
         foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.Static))
@@ -277,7 +288,10 @@ public sealed class LibraryCatalog
             var parameters = method.GetParameters();
             if (parameters.Any(p => p.ParameterType.IsByRef || p.IsOut || p.ParameterType.IsPointer))
                 continue;
+            // 실행 문맥(ExecContext)과 타입 모양(TypeShape, Json.Deserialize)은 스크립트가 넘기지 않음
             var visible = parameters.Length > 0 && parameters[0].ParameterType == typeof(Jyuno.Execution.ExecContext) ? parameters[1..] : parameters;
+            if (visible.Length > 0 && visible[0].ParameterType == typeof(TypeShape))
+                visible = visible[1..];
             List<string> constraints = new();
             if (method.IsGenericMethodDefinition)
             {
@@ -427,6 +441,8 @@ public static class TypeNames
             return "Error";
         if (type == typeof(Jyuno.Execution.JyunoThread))
             return "Thread";
+        if (type == typeof(SeededRandom))
+            return "Random";
         if (type.IsGenericType)
         {
             var definition = type.GetGenericTypeDefinition();
