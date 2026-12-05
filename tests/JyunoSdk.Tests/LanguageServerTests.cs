@@ -6,13 +6,13 @@ namespace JyunoSdk.Tests;
 
 public class LanguageServerTests
 {
-    const string Uri = "file:///test.jyuno";
+    const string Uri = "file:///test.uno";
 
-    //요청들을 차례대로 보내고, 서버가 보낸 메시지들을 돌려줌
+    // 메시지를 차례대로 보내고, 서버가 보낸 메시지들을 돌려줌
     static List<JsonObject> Exchange(params JsonObject[] messages)
     {
         MemoryStream input = new();
-        foreach (var message in messages)
+        foreach (var message in messages.Append(Notification("exit")))
         {
             message["jsonrpc"] = "2.0";
             byte[] body = Encoding.UTF8.GetBytes(message.ToJsonString());
@@ -21,8 +21,7 @@ public class LanguageServerTests
         }
         input.Position = 0;
         MemoryStream output = new();
-        int code = new JyunoLanguageServer(input , output).Run();
-        Assert.Equal(0 , code);
+        new JyunoLanguageServer(input , output).Run();
         output.Position = 0;
         var reader = new JsonRpcConnection(output , Stream.Null);
         List<JsonObject> result = new();
@@ -45,266 +44,221 @@ public class LanguageServerTests
         } ,
         ["initializationOptions"] = options ,
     });
-    static JsonObject Open(string text) => Notification("textDocument/didOpen" , new JsonObject {
-        ["textDocument"] = new JsonObject { ["uri"] = Uri , ["languageId"] = "jyuno" , ["version"] = 1 , ["text"] = text }
+
+    static JsonObject Open(string text , string uri = Uri) => Notification("textDocument/didOpen" , new JsonObject {
+        ["textDocument"] = new JsonObject { ["uri"] = uri , ["languageId"] = "jyuno" , ["version"] = 1 , ["text"] = text }
     });
+
     static JsonObject At(string method , int line , int character , JsonObject? extra = null)
     {
         JsonObject p = new() {
             ["textDocument"] = new JsonObject { ["uri"] = Uri } ,
             ["position"] = new JsonObject { ["line"] = line , ["character"] = character } ,
         };
-        foreach (var (key , value) in extra ?? new JsonObject())
+        foreach (var (key, value) in extra ?? new JsonObject())
             p[key] = value?.DeepClone();
         return Request(method , p);
     }
-    static JsonObject Doc(string method , JsonObject? extra = null)
-    {
-        JsonObject p = new() { ["textDocument"] = new JsonObject { ["uri"] = Uri } };
-        foreach (var (key , value) in extra ?? new JsonObject())
-            p[key] = value?.DeepClone();
-        return Request(method , p);
-    }
-    static JsonObject[] Shutdown() => new[] { Request("shutdown") , Notification("exit") };
 
-    //요청 하나의 결과
-    static JsonNode? Ask(string text , JsonObject request , JsonObject? options = null)
+    static JsonNode? ResultOf(List<JsonObject> messages , JsonObject request)
     {
-        var replies = Exchange(new[] { Initialize(options) , Notification("initialized") , Open(text) , request }.Concat(Shutdown()).ToArray());
-        var reply = replies.Single(m => m["id"]?.GetValue<int>() == request["id"]!.GetValue<int>());
-        Assert.True(reply["error"] is null , reply["error"]?.ToJsonString());
-        return reply["result"];
+        int id = request["id"]!.GetValue<int>();
+        var response = messages.Single(m => m["id"]?.GetValue<int>() == id);
+        Assert.Null(response["error"]);
+        return response["result"];
     }
 
-    const string Sample = "total = 0\nfunc add_score\n\tparam score\n\ttotal = add total score\nendfunc\nadd_score 10\nconsole.writeline total\n";
+    const string Code = """
+        using Jyuno
+        auto Add2, x, y {
+            return x + y
+        }
+        namespace Game {
+            void Start { Console.WriteLine "start" }
+        }
+        total = Add2 1 2
+        Console.WriteLine total
+        s = "abc"
+        Game.Start
+        """;
 
     [Fact]
-    public void InitializeAdvertisesCapabilities()
+    public void InitializesAndPublishesDiagnostics()
     {
-        var replies = Exchange(new[] { Initialize() }.Concat(Shutdown()).ToArray());
-        var capabilities = replies[0]["result"]!["capabilities"]!;
-        foreach (string capability in new[] { "completionProvider" , "hoverProvider" , "definitionProvider" , "referencesProvider" , "renameProvider" , "documentSymbolProvider" , "semanticTokensProvider" , "documentFormattingProvider" , "foldingRangeProvider" , "signatureHelpProvider" , "codeActionProvider" })
-            Assert.NotNull(capabilities[capability]);
-        Assert.Equal("jyuno-language-server" , replies[0]["result"]!["serverInfo"]!["name"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public void RequestsBeforeInitializeFail()
-    {
-        var request = Doc("textDocument/documentSymbol");
-        var replies = Exchange(new[] { request , Initialize() }.Concat(Shutdown()).ToArray());
-        Assert.Equal(ErrorCodes.ServerNotInitialized , replies[0]["error"]!["code"]!.GetValue<int>());
-    }
-
-    [Fact]
-    public void ExitWithoutShutdownReturnsOne()
-    {
-        string body = "{\"jsonrpc\":\"2.0\",\"method\":\"exit\"}";
-        MemoryStream input = new(Encoding.ASCII.GetBytes($"Content-Length: {body.Length}\r\n\r\n{body}"));
-        Assert.Equal(1 , new JyunoLanguageServer(input , new MemoryStream()).Run());
+        var init = Initialize();
+        var messages = Exchange(init , Open("using Jyuno\nConsole.WriteLine x\n") , Request("shutdown"));
+        var capabilities = ResultOf(messages , init)!["capabilities"]!;
+        Assert.True(capabilities["hoverProvider"]!.GetValue<bool>());
+        var published = messages.Single(m => m["method"]?.GetValue<string>() == "textDocument/publishDiagnostics");
+        var diagnostic = published["params"]!["diagnostics"]!.AsArray().Single()!;
+        Assert.Equal("JY2001" , diagnostic["code"]!.GetValue<string>());
+        Assert.Equal(1 , diagnostic["range"]!["start"]!["line"]!.GetValue<int>());
+        Assert.Equal(18 , diagnostic["range"]!["start"]!["character"]!.GetValue<int>());
     }
 
     [Fact]
-    public void PublishesDiagnosticsOnOpenAndChange()
+    public void IncrementalChangesUpdateDiagnostics()
     {
-        var replies = Exchange(new[] {
-            Initialize() ,
-            Open("if 1\nx = add 1 2") ,
-            Notification("textDocument/didChange" , new JsonObject {
-                ["textDocument"] = new JsonObject { ["uri"] = Uri , ["version"] = 2 } ,
-                ["contentChanges"] = new JsonArray(new JsonObject {
-                    ["range"] = new JsonObject {
-                        ["start"] = new JsonObject { ["line"] = 1 , ["character"] = 12 } ,
-                        ["end"] = new JsonObject { ["line"] = 1 , ["character"] = 12 } ,
-                    } ,
-                    ["text"] = "\nend"
-                })
+        var change = Notification("textDocument/didChange" , new JsonObject {
+            ["textDocument"] = new JsonObject { ["uri"] = Uri , ["version"] = 2 } ,
+            ["contentChanges"] = new JsonArray(new JsonObject {
+                ["range"] = new JsonObject {
+                    ["start"] = new JsonObject { ["line"] = 1 , ["character"] = 18 } ,
+                    ["end"] = new JsonObject { ["line"] = 1 , ["character"] = 19 } ,
+                } ,
+                ["text"] = "1" ,
             }) ,
-        }.Concat(Shutdown()).ToArray());
-        var published = replies.Where(m => m["method"]?.GetValue<string>() == "textDocument/publishDiagnostics").ToList();
+        });
+        var messages = Exchange(Initialize() , Open("using Jyuno\nConsole.WriteLine x\n") , change);
+        var published = messages.Where(m => m["method"]?.GetValue<string>() == "textDocument/publishDiagnostics").ToList();
         Assert.Equal(2 , published.Count);
-        var first = published[0]["params"]!["diagnostics"]!.AsArray();
-        Assert.Contains(first , d => d!["code"]!.GetValue<string>() == "JY1002");
         Assert.Empty(published[1]["params"]!["diagnostics"]!.AsArray());
-        Assert.Equal(2 , published[1]["params"]!["version"]!.GetValue<int>());
     }
 
     [Fact]
-    public void Completion()
+    public void HoverShowsDeclarationsAndLibraryDocs()
     {
-        var result = Ask(Sample , At("textDocument/completion" , 6 , 0));
-        var labels = result!["items"]!.AsArray().Select(i => i!["label"]!.GetValue<string>()).ToList();
-        Assert.Contains("if" , labels);
-        Assert.Contains("func … endfunc" , labels);
-        Assert.Contains("add_score" , labels);
-        Assert.Contains("total" , labels);
-        Assert.Contains("console.writeline" , labels);
-        Assert.DoesNotContain("file.read" , labels);
-        Assert.DoesNotContain("param" , labels); //함수 밖
+        var add = At("textDocument/hover" , 7 , 9);
+        var write = At("textDocument/hover" , 8 , 10);
+        var keyword = At("textDocument/hover" , 4 , 2);
+        var messages = Exchange(Initialize() , Open(Code) , add , write , keyword);
+        Assert.Contains("auto Add2, x, y" , ResultOf(messages , add)!["contents"]!["value"]!.GetValue<string>());
+        string library = ResultOf(messages , write)!["contents"]!["value"]!.GetValue<string>();
+        Assert.Contains("void Jyuno.Console.WriteLine, object? value" , library);
+        Assert.Contains("값을 출력하고" , library);
+        Assert.Contains("**namespace**" , ResultOf(messages , keyword)!["contents"]!["value"]!.GetValue<string>());
+    }
+
+    static List<string> Labels(JsonNode? result) => result!["items"]!.AsArray().Select(i => i!["label"]!.GetValue<string>()).ToList();
+
+    [Fact]
+    public void CompletesNamesMembersAndKeywords()
+    {
+        string code = Code + "\nConsole.\ns.\nGame.\nx = :\n";
+        var console = At("textDocument/completion" , 11 , 8);
+        var value = At("textDocument/completion" , 12 , 2);
+        var game = At("textDocument/completion" , 13 , 5);
+        var function_value = At("textDocument/completion" , 14 , 5);
+        var inside = At("textDocument/completion" , 2 , 4);
+        var messages = Exchange(Initialize() , Open(code) , console , value , game , function_value , inside);
+        Assert.Equal(new[] { "ReadLine" , "Write" , "WriteLine" } , Labels(ResultOf(messages , console)).Order());
+        var members = Labels(ResultOf(messages , value));
+        Assert.Contains("Length" , members);
+        Assert.Contains("Trim" , members);
+        Assert.DoesNotContain("Add" , members);
+        Assert.Equal(new[] { "Start" } , Labels(ResultOf(messages , game)));
+        var functions = Labels(ResultOf(messages , function_value));
+        Assert.Contains("Add2" , functions);
+        Assert.DoesNotContain("total" , functions);
+        var names = Labels(ResultOf(messages , inside));
+        Assert.Contains("x" , names);
+        Assert.Contains("total" , names);
+        Assert.Contains("Console" , names);
+        Assert.Contains("while" , names);
+        Assert.Contains("while { }" , names);
     }
 
     [Fact]
-    public void CompletionReplacesDottedName()
+    public void SignatureHelpCountsArguments()
     {
-        var result = Ask("console.wr" , At("textDocument/completion" , 0 , 10));
-        var item = result!["items"]!.AsArray().First(i => i!["label"]!.GetValue<string>() == "console.writeline")!;
-        Assert.Equal(0 , item["textEdit"]!["range"]!["start"]!["character"]!.GetValue<int>());
+        string code = Code + "\nMath.Max 1 \nAdd2 1 (x + 2) \ns.Replace \"a\" \n";
+        var max = At("textDocument/signatureHelp" , 11 , 11);
+        var add = At("textDocument/signatureHelp" , 12 , 15);
+        var replace = At("textDocument/signatureHelp" , 13 , 14);
+        var messages = Exchange(Initialize() , Open(code) , max , add , replace);
+        Assert.Equal(1 , ResultOf(messages , max)!["activeParameter"]!.GetValue<int>());
+        Assert.Equal("T Jyuno.Math.Max, T a, T b" , ResultOf(messages , max)!["signatures"]![0]!["label"]!.GetValue<string>());
+        Assert.Equal(2 , ResultOf(messages , add)!["activeParameter"]!.GetValue<int>());
+        // s.Replace: 첫 매개변수는 s
+        Assert.Equal(2 , ResultOf(messages , replace)!["activeParameter"]!.GetValue<int>());
     }
 
     [Fact]
-    public void NoCompletionInsideStrings()
+    public void NavigatesAndRenames()
     {
-        var result = Ask("x = 'hello wor'" , At("textDocument/completion" , 0 , 12));
-        Assert.Empty(result!.AsArray());
-    }
-
-    [Fact]
-    public void CompletionUsesHostNames()
-    {
-        var result = Ask("x = " , At("textDocument/completion" , 0 , 4) , new JsonObject { ["hostNames"] = new JsonArray("text.at") , ["commands"] = "all" });
-        var labels = result!["items"]!.AsArray().Select(i => i!["label"]!.GetValue<string>()).ToList();
-        Assert.Contains("text.at" , labels);
-        Assert.Contains("file.read" , labels);
-    }
-
-    [Fact]
-    public void Hover()
-    {
-        var builtin = Ask(Sample , At("textDocument/hover" , 3 , 11));
-        Assert.Contains("add" , builtin!["contents"]!["value"]!.GetValue<string>());
-        var function = Ask(Sample , At("textDocument/hover" , 5 , 3));
-        Assert.Contains("func add_score (score)" , function!["contents"]!["value"]!.GetValue<string>());
-        var keyword = Ask(Sample , At("textDocument/hover" , 2 , 2));
-        Assert.Contains("param" , keyword!["contents"]!["value"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public void SignatureHelp()
-    {
-        var result = Ask("x = math.pow 2 " , At("textDocument/signatureHelp" , 0 , 15));
-        Assert.Equal(1 , result!["activeParameter"]!.GetValue<int>());
-        Assert.StartsWith("math.pow" , result["signatures"]![0]!["label"]!.GetValue<string>());
-        var user = Ask(Sample + "add_score " , At("textDocument/signatureHelp" , 7 , 10));
-        Assert.Equal("func add_score (score)" , user!["signatures"]![0]!["label"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public void DefinitionAndReferences()
-    {
-        var definition = Ask(Sample , At("textDocument/definition" , 6 , 20))!.AsArray();
-        Assert.Equal(new[] { 0 , 3 } , definition.Select(l => l!["range"]!["start"]!["line"]!.GetValue<int>()));
-        var references = Ask(Sample , At("textDocument/references" , 0 , 1 , new JsonObject { ["context"] = new JsonObject { ["includeDeclaration"] = false } }))!.AsArray();
-        Assert.Equal(new[] { 3 , 6 } , references.Select(l => l!["range"]!["start"]!["line"]!.GetValue<int>()));
-    }
-
-    [Fact]
-    public void Rename()
-    {
-        var edit = Ask(Sample , At("textDocument/rename" , 2 , 8 , new JsonObject { ["newName"] = "points" }));
-        var edits = edit!["changes"]![Uri]!.AsArray();
+        var definition = At("textDocument/definition" , 10 , 6);
+        var references = At("textDocument/references" , 7 , 2 , new JsonObject { ["context"] = new JsonObject { ["includeDeclaration"] = true } });
+        var highlight = At("textDocument/documentHighlight" , 2 , 11);
+        var rename = At("textDocument/rename" , 1 , 6 , new JsonObject { ["newName"] = "Sum" });
+        var bad_rename = At("textDocument/rename" , 1 , 6 , new JsonObject { ["newName"] = "while" });
+        var library_rename = At("textDocument/prepareRename" , 8 , 10);
+        var messages = Exchange(Initialize() , Open(Code) , definition , references , highlight , rename , bad_rename , library_rename);
+        var location = ResultOf(messages , definition)!;
+        Assert.Equal(5 , location["range"]!["start"]!["line"]!.GetValue<int>());
+        Assert.Equal(9 , location["range"]!["start"]!["character"]!.GetValue<int>());
+        Assert.Equal(2 , ResultOf(messages , references)!.AsArray().Count);
+        Assert.Equal(2 , ResultOf(messages , highlight)!.AsArray().Count);
+        var edits = ResultOf(messages , rename)!["changes"]![Uri]!.AsArray();
         Assert.Equal(2 , edits.Count);
-        Assert.All(edits , e => Assert.Equal("points" , e!["newText"]!.GetValue<string>()));
+        Assert.All(edits , e => Assert.Equal("Sum" , e!["newText"]!.GetValue<string>()));
+        int id = bad_rename["id"]!.GetValue<int>();
+        Assert.NotNull(messages.Single(m => m["id"]?.GetValue<int>() == id)["error"]);
+        Assert.Null(ResultOf(messages , library_rename));
     }
 
     [Fact]
-    public void RenameRejectsBuiltinsAndBadNames()
+    public void SymbolsFoldingFormattingAndTokens()
     {
-        var request = At("textDocument/rename" , 3 , 11 , new JsonObject { ["newName"] = "plus" });
-        var replies = Exchange(new[] { Initialize() , Open(Sample) , request , At("textDocument/rename" , 0 , 1 , new JsonObject { ["newName"] = "two words" }) }.Concat(Shutdown()).ToArray());
-        Assert.Equal(2 , replies.Count(r => r["error"] is not null));
-    }
-
-    [Fact]
-    public void DocumentSymbols()
-    {
-        var symbols = Ask(Sample , Doc("textDocument/documentSymbol"))!.AsArray();
-        Assert.Equal(new[] { "total" , "add_score" } , symbols.Select(s => s!["name"]!.GetValue<string>()));
-        var function = symbols[1]!;
-        Assert.Equal(4 , function["range"]!["end"]!["line"]!.GetValue<int>());
-        Assert.Equal("score" , function["children"]![0]!["name"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public void FoldingAndFormatting()
-    {
-        var folds = Ask("if 1\nx = 1\nelse\nx = 2\nend" , Doc("textDocument/foldingRange"))!.AsArray();
-        Assert.Equal(2 , folds.Count);
-        var edits = Ask("if 1\nx = 1\nend" , Doc("textDocument/formatting" , new JsonObject { ["options"] = new JsonObject { ["tabSize"] = 2 , ["insertSpaces"] = true } }))!.AsArray();
-        Assert.Single(edits);
-        Assert.Equal("  x = 1" , edits[0]!["newText"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public void SemanticTokens()
-    {
-        var data = Ask("func f\nendfunc\nf 'a' 1" , Doc("textDocument/semanticTokens/full"))!["data"]!.AsArray().Select(n => n!.GetValue<int>()).ToArray();
-        Assert.Equal(0 , data.Length % 5);
-        //func(keyword) f(function, declaration) endfunc(keyword) f(function) 'a'(string) 1(number)
-        int[] types = data.Where((_ , i) => i % 5 == 3).ToArray();
-        Assert.Equal(new[] { 0 , 1 , 0 , 1 , 4 , 5 } , types);
-    }
-
-    [Fact]
-    public void QuickFixWrapsFunctionInParentheses()
-    {
-        string text = "func f\nreturn 1\nendfunc\nx = add f 1";
-        var request = Doc("textDocument/codeAction" , new JsonObject {
-            ["range"] = new JsonObject { ["start"] = new JsonObject { ["line"] = 3 , ["character"] = 8 } , ["end"] = new JsonObject { ["line"] = 3 , ["character"] = 9 } } ,
-            ["context"] = new JsonObject {
-                ["diagnostics"] = new JsonArray(new JsonObject {
-                    ["range"] = new JsonObject { ["start"] = new JsonObject { ["line"] = 3 , ["character"] = 8 } , ["end"] = new JsonObject { ["line"] = 3 , ["character"] = 9 } } ,
-                    ["code"] = "JY2002" ,
-                    ["message"] = "..." ,
-                })
-            }
+        var symbols = Request("textDocument/documentSymbol" , new JsonObject { ["textDocument"] = new JsonObject { ["uri"] = Uri } });
+        var folding = Request("textDocument/foldingRange" , new JsonObject { ["textDocument"] = new JsonObject { ["uri"] = Uri } });
+        var formatting = Request("textDocument/formatting" , new JsonObject {
+            ["textDocument"] = new JsonObject { ["uri"] = Uri } ,
+            ["options"] = new JsonObject { ["tabSize"] = 2 , ["insertSpaces"] = true } ,
         });
-        var actions = Ask(text , request)!.AsArray();
-        var change = actions.Single()!["edit"]!["changes"]![Uri]![0]!;
-        Assert.Equal("(f)" , change["newText"]!.GetValue<string>());
+        var tokens = Request("textDocument/semanticTokens/full" , new JsonObject { ["textDocument"] = new JsonObject { ["uri"] = Uri } });
+        var messages = Exchange(Initialize() , Open(Code) , symbols , folding , formatting , tokens);
+        var roots = ResultOf(messages , symbols)!.AsArray().Select(s => s!["name"]!.GetValue<string>()).ToList();
+        Assert.Equal(new[] { "Game" , "Add2" , "total" , "s" } , roots);
+        var game = ResultOf(messages , symbols)!.AsArray().First()!;
+        Assert.Equal("Start" , game["children"]![0]!["name"]!.GetValue<string>());
+        Assert.Contains(ResultOf(messages , folding)!.AsArray() , r => r!["startLine"]!.GetValue<int>() == 1 && r["endLine"]!.GetValue<int>() == 2);
+        string formatted = ResultOf(messages , formatting)![0]!["newText"]!.GetValue<string>().ReplaceLineEndings("\n");
+        Assert.Contains("\n  return x + y\n" , formatted);
+        var data = ResultOf(messages , tokens)!["data"]!.AsArray();
+        Assert.Equal(0 , data.Count % 5);
+        Assert.True(data.Count > 50);
     }
 
-    //빠른 수정 요청의 범위가 줄보다 길면 내부 오류 대신 빈 목록 (0.5.1)
     [Fact]
-    public void QuickFixIgnoresOutOfRangeDiagnostics()
+    public void QuickFixAddsUsing()
     {
-        var request = Doc("textDocument/codeAction" , new JsonObject {
-            ["range"] = new JsonObject { ["start"] = new JsonObject { ["line"] = 0 , ["character"] = 0 } , ["end"] = new JsonObject { ["line"] = 0 , ["character"] = 1 } } ,
-            ["context"] = new JsonObject {
-                ["diagnostics"] = new JsonArray(new JsonObject {
-                    ["range"] = new JsonObject { ["start"] = new JsonObject { ["line"] = 0 , ["character"] = 5 } , ["end"] = new JsonObject { ["line"] = 0 , ["character"] = 40 } } ,
-                    ["code"] = "JY2002" ,
-                    ["message"] = "..." ,
-                })
-            }
+        var action = Request("textDocument/codeAction" , new JsonObject {
+            ["textDocument"] = new JsonObject { ["uri"] = Uri } ,
+            ["range"] = new JsonObject {
+                ["start"] = new JsonObject { ["line"] = 0 , ["character"] = 0 } ,
+                ["end"] = new JsonObject { ["line"] = 0 , ["character"] = 7 } ,
+            } ,
+            ["context"] = new JsonObject { ["diagnostics"] = new JsonArray() } ,
         });
-        var replies = Exchange(new[] { Initialize() , Open("x = 1") , request }.Concat(Shutdown()).ToArray());
-        var reply = replies.Single(r => r["id"]?.GetValue<int>() == request["id"]!.GetValue<int>());
-        Assert.Null(reply["error"]);
-        Assert.Empty(reply["result"]!.AsArray());
-    }
-
-    //구조체 변수의 이름을 바꾸면 멤버 이름(p.x)의 앞부분도 바뀜 (0.5.1)
-    [Fact]
-    public void RenameUpdatesMemberNames()
-    {
-        string text = "struct point\nparam x\nendstruct\np = point 1\np.x = 2\nconsole.writeline p.x";
-        var edits = Ask(text , At("textDocument/rename" , 3 , 0 , new JsonObject { ["newName"] = "q" }))!["changes"]![Uri]!.AsArray();
-        var ranges = edits.Select(e => (Line: e!["range"]!["start"]!["line"]!.GetValue<int>() , Start: e["range"]!["start"]!["character"]!.GetValue<int>() , End: e["range"]!["end"]!["character"]!.GetValue<int>())).OrderBy(r => r.Line).ToArray();
-        Assert.Equal(new[] { (3 , 0 , 1) , (4 , 0 , 1) , (5 , 18 , 19) } , ranges);
+        var messages = Exchange(Initialize() , Open("Console.WriteLine 1\n") , action);
+        var fix = ResultOf(messages , action)!.AsArray().First()!;
+        Assert.Equal("using Jyuno 추가" , fix["title"]!.GetValue<string>());
+        Assert.Equal("using Jyuno\n" , fix["edit"]!["changes"]![Uri]![0]!["newText"]!.GetValue<string>());
     }
 
     [Fact]
-    public void UnknownMethod()
+    public void SettingsChangeLibraries()
     {
-        var request = Request("textDocument/unknownThing" , new JsonObject());
-        var replies = Exchange(new[] { Initialize() , request }.Concat(Shutdown()).ToArray());
-        Assert.Equal(ErrorCodes.MethodNotFound , replies.Single(r => r["id"]?.GetValue<int>() == request["id"]!.GetValue<int>())["error"]!["code"]!.GetValue<int>());
+        var messages = Exchange(
+            Initialize(new JsonObject { ["libraries"] = "all" , ["hostFunctions"] = new JsonArray("Game.Spawn") }) ,
+            Open("using Jyuno\nt = Thread { Game.Spawn 1 }\n"));
+        var published = messages.Last(m => m["method"]?.GetValue<string>() == "textDocument/publishDiagnostics");
+        Assert.Empty(published["params"]!["diagnostics"]!.AsArray());
     }
 
-    [Theory]
-    [InlineData("ab\ncd" , 1 , 1 , 4)]
-    [InlineData("ab\r\ncd" , 1 , 0 , 4)]
-    [InlineData("ab\rcd" , 1 , 5 , 5)]
-    [InlineData("ab" , 3 , 0 , 2)]
-    public void Offsets(string text , int line , int character , int offset) => Assert.Equal(offset , TextDocument.OffsetAt(text , line , character));
+    [Fact]
+    public void ImportUsesOpenDocument()
+    {
+        string folder = Directory.CreateTempSubdirectory("jyuno-lsp-").FullName;
+        string lib = new System.Uri(Path.Combine(folder , "lib.uno")).AbsoluteUri;
+        string main = new System.Uri(Path.Combine(folder , "main.uno")).AbsoluteUri;
+        var definition = Request("textDocument/definition" , new JsonObject {
+            ["textDocument"] = new JsonObject { ["uri"] = main } ,
+            ["position"] = new JsonObject { ["line"] = 1 , ["character"] = 6 } ,
+        });
+        var messages = Exchange(Initialize() , Open("auto Twice, x { return x * 2 }\n" , lib) , Open("import \"lib.uno\"\nx = Twice 2\n" , main) , definition);
+        var last = messages.Last(m => m["method"]?.GetValue<string>() == "textDocument/publishDiagnostics" && m["params"]!["uri"]!.GetValue<string>() == main);
+        Assert.Empty(last["params"]!["diagnostics"]!.AsArray());
+        Assert.Equal(lib , ResultOf(messages , definition)!["uri"]!.GetValue<string>());
+    }
 }

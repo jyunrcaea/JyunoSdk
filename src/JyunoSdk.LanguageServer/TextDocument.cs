@@ -16,14 +16,16 @@ public sealed class TextDocument
     public int Version { get; private set; }
     JyunoDocument? analysis;
     AnalyzerOptions? analyzed_with;
+    int analyzed_generation = -1;
 
-    public JyunoDocument Analyze(AnalyzerOptions options)
+    /// <summary>분석 결과 (텍스트나 설정이 바뀌었으면 다시 분석). generation은 import한 파일이 바뀌었을 때 올림</summary>
+    public JyunoDocument Analyze(AnalyzerOptions options , int generation = 0)
     {
-        if (analysis is null || !ReferenceEquals(analyzed_with , options))
+        if (analysis is null || !ReferenceEquals(analyzed_with , options) || analyzed_generation != generation)
         {
-            //runtime.load의 상대 경로는 이 문서의 파일 기준 (Jyuno 1.8.0)
-            analysis = JyunoDocument.Parse(Text , options.ScriptPath is null && PathOf(Uri) is string path ? options with { ScriptPath = path } : options);
+            analysis = JyunoDocument.Analyze(Text , options , PathOf(Uri));
             analyzed_with = options;
+            analyzed_generation = generation;
         }
         return analysis;
     }
@@ -49,20 +51,6 @@ public sealed class TextDocument
         Replace(string.Concat(Text.AsSpan(0 , start) , text , Text.AsSpan(end)) , version);
     }
 
-    /// <summary>LSP 위치를 텍스트 안의 위치로 바꿈 (줄바꿈: \r\n, \n, \r)</summary>
-    public static int OffsetAt(string text , int line , int character)
-    {
-        int offset = 0;
-        for (int current = 0 ; current < line ; current++)
-        {
-            int next = text.IndexOfAny(new[] { '\r' , '\n' } , offset);
-            if (next < 0)
-                return text.Length;
-            offset = next + (text[next] is '\r' && next + 1 < text.Length && text[next + 1] is '\n' ? 2 : 1);
-        }
-        int line_end = text.IndexOfAny(new[] { '\r' , '\n' } , offset);
-        if (line_end < 0)
-            line_end = text.Length;
-        return Math.Min(offset + Math.Max(0 , character) , line_end);
-    }
+    /// <summary>LSP 위치를 텍스트 안의 위치로 바꿈 (줄바꿈: \n, \r\n. Jyuno와 같음)</summary>
+    public static int OffsetAt(string text , int line , int character) => new SourceText(text).Offset(new TextPosition(line , character));
 }
