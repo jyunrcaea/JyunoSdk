@@ -10,8 +10,8 @@
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>jyuno</ToolCommandName>
     <PackageId>JyunoSdk</PackageId>
-    <Description>Jyuno SDK for Jyuno 2.0: the jyuno command, providing an interactive Jyuno prompt, script running (Interpret/JIT), checking and formatting, and the Jyuno language server (LSP).</Description>
-    <PackageTags>jyuno;repl;language-server;lsp;sdk</PackageTags>
+    <Description>Jyuno SDK for Jyuno 2.0: the jyuno command, providing an interactive Jyuno prompt, script running (Interpret/JIT), checking and formatting, building to C# (AOT, NativeAOT executables) and JavaScript (Native JS), and the Jyuno language server (LSP).</Description>
+    <PackageTags>jyuno;repl;language-server;lsp;sdk;aot;javascript</PackageTags>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 

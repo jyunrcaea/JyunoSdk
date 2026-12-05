@@ -10,11 +10,10 @@ A single `jyuno` command provides:
 
 - **Interactive prompt (REPL)**: run code one line at a time; brace blocks can be entered over multiple lines.
 - **Run, check and format scripts**: `jyuno run`, `jyuno check`, `jyuno format`
+- **AOT (Native C#) and Native JS**: `jyuno build` turns a script into C# source, a NativeAOT executable or a JavaScript file.
 - **Language server (LSP)**: `jyuno lsp` provides diagnostics, completion, go to definition, rename and more in VS Code and other editors that support LSP.
 
 Each feature is also published as a NuGet library (`JyunoSdk.Analysis`, `JyunoSdk.LanguageServer`), so other programs can add the package and use it.
-
-> **Native JS and AOT (Native C#)** are not in the 2.0 SDK yet. They are planned for the next preview (2.0.0-preview.3).
 
 ## Packages
 
@@ -53,6 +52,12 @@ jyuno check <file...> [options]
                                Check for syntax, name and type errors without running.
 jyuno format <file...> [--write] [--spaces <n> | --tabs]
                                Re-indent to match the brace structure. (--write: save to the file)
+jyuno build <file> --cs [-o <file.cs>] [--namespace <name>] [--class <name>]
+                               AOT (Native C#): C# source to compile into your program.
+jyuno build <file> --js [-o <file.js>] [--global-name <name>]
+                               Native JS: a JavaScript file for Node.js or browsers.
+jyuno build <file> --aot [-o <folder>] [-r <runtime id>]
+                               A NativeAOT executable. (needs the .NET SDK and C/C++ tools; default folder: bin)
 jyuno lsp                      Run the Jyuno language server (LSP) over standard I/O.
 jyuno --version                Print the version.
 
@@ -116,6 +121,16 @@ bad.uno:2:9: error JY2001: 'y'의 값: 'string'을(를) 'int'(으)로 바꿀수 
 오류 2개, 경고 0개
 ```
 If the program that runs the script adds its own functions, pass them as `--host Log,Game.Spawn`. Exit code 1 when there are errors.
+
+### Build (AOT and Native JS)
+```
+jyuno build game.uno --js          # game.js: `node game.js`, or JyunoProgram.run({ write, readLine, host }) in a browser
+jyuno build game.uno --cs          # game.g.cs: add it to your program and call Game.Run(runtime)
+jyuno build game.uno --aot -o out  # out/game: a native executable that runs without .NET
+```
+The output, error messages and line numbers are the same as `jyuno run`. Native JS does not support threads, `decimal`
+or imports whose path is computed at run time. `--aot` runs `dotnet publish -p:PublishAot=true` on a temporary project,
+so it needs the .NET 11 SDK and the platform's C/C++ tools (clang on Linux, Visual Studio's C++ desktop workload on Windows).
 
 ## Language server
 

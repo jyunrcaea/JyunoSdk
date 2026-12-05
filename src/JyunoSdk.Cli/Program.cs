@@ -26,6 +26,12 @@ public static class Program
   jyuno check <파일...> [옵션]   실행하지 않고 문법, 이름, 타입 오류를 검사합니다.
   jyuno format <파일...> [--write] [--spaces <n> | --tabs]
                                  중괄호 구조에 맞춰 들여쓰기를 정리합니다. (--write: 파일에 저장)
+  jyuno build <파일> --cs [-o <파일.cs>] [--namespace <이름>] [--class <이름>]
+                                 AOT(Native C#): 프로그램에 넣어 컴파일할 C# 코드를 만듭니다.
+  jyuno build <파일> --js [-o <파일.js>] [--global-name <이름>]
+                                 Native JS: Node.js나 브라우저에서 도는 JavaScript 파일을 만듭니다.
+  jyuno build <파일> --aot [-o <폴더>] [-r <런타임 ID>]
+                                 NativeAOT 실행 파일을 만듭니다. (.NET SDK와 C/C++ 도구 필요, 기본 폴더 bin)
   jyuno lsp                      Jyuno 언어 서버(LSP)를 표준 입출력으로 실행합니다.
   jyuno --version                버전을 출력합니다.
 
@@ -74,6 +80,8 @@ public static class Program
                     return Check(CliOptions.Parse(rest) , output , error);
                 case "format" or "fmt":
                     return Format(CliOptions.Parse(rest) , output , error);
+                case "build":
+                    return Build.Run(CliOptions.Parse(rest) , output , error);
                 case "lsp" or "language-server":
                     // VS Code의 languageclient는 --stdio 등의 인자를 붙이므로 나머지 인자는 무시
                     return new JyunoLanguageServer(Console.OpenStandardInput() , Console.OpenStandardOutput() , error).Run();
@@ -263,6 +271,15 @@ sealed class CliOptions
     public bool Tabs { get; private set; }
     public int? MaxThreads { get; private set; }
     public int? CallDepth { get; private set; }
+    /// <summary>build: cs, js, aot</summary>
+    public string? Target { get; private set; }
+    public string? Output { get; private set; }
+    public string? Namespace { get; private set; }
+    public string? ClassName { get; private set; }
+    public string? GlobalName { get; private set; }
+    public string? RuntimeId { get; private set; }
+    /// <summary>build --aot: NuGet 패키지 대신 쓸 Jyuno.csproj (Jyuno를 고치면서 시험할 때)</summary>
+    public string? JyunoSource { get; private set; }
 
     public static CliOptions Parse(string[] args)
     {
@@ -325,6 +342,33 @@ sealed class CliOptions
                     break;
                 case "--call-depth":
                     options.CallDepth = number();
+                    break;
+                case "--cs" or "--native-cs" or "--csharp":
+                    options.Target = "cs";
+                    break;
+                case "--js" or "--native-js" or "--javascript":
+                    options.Target = "js";
+                    break;
+                case "--aot" or "--native":
+                    options.Target = "aot";
+                    break;
+                case "-o" or "--output" or "--out":
+                    options.Output = value();
+                    break;
+                case "--namespace":
+                    options.Namespace = value();
+                    break;
+                case "--class":
+                    options.ClassName = value();
+                    break;
+                case "--global-name":
+                    options.GlobalName = value();
+                    break;
+                case "-r" or "--runtime":
+                    options.RuntimeId = value();
+                    break;
+                case "--jyuno-source":
+                    options.JyunoSource = value();
                     break;
                 default:
                     if (arg.StartsWith('-') && arg.Length > 1 && !File.Exists(arg))
