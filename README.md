@@ -169,6 +169,7 @@ $ ./out/game                         # .NET 없이 실행되는 실행 파일
 }
 ```
 - `libraries`: 스크립트를 실행할 프로그램이 넣는 라이브러리. `"default"`, `"all"`, `"console,math"` 같은 문자열이나 배열 (기본값 `"default"`: Console, Math, Random, Time)
+  컬렉션, `bigint`, Json, `DateTime` 계산, `StringBuilder`, Base64, Hash, 시드 `Random.New`는 항상 있습니다. `random`은 시드 없는 난수, `Guid.New`, `xs.Shuffle`이고 `time`은 `Wait`, `DateTime.Now`, `Stopwatch`입니다.
 - `hostFunctions`: 프로그램이 `Runtime.AddFunction`으로 넣는 함수 이름 (인자를 검사하지 않음)
 - `compilerDiagnostics`: Jyuno 컴파일러로 이름과 타입 오류를 검사할지 (기본값 `true`. 끄면 문법 오류만 알려줌)
 

@@ -192,7 +192,7 @@ sealed class Binder
             return;
         var imported_text = new SourceText(source);
         var imported_tokens = SyntaxTokens.Scan(imported_text);
-        var unit = Parser.Parse(source , path , new List<Diagnostic>());
+        var unit = Parser.Parse(source , path , new List<Diagnostic>() , catalog.ScriptTypeNames);
         var binder = new Binder(imported_text , imported_tokens , catalog , options , path , loading);
         binder.Declare(unit);
         foreach (var (name, symbol) in binder.namespaces)
@@ -737,7 +737,7 @@ sealed class Binder
             "Func" or "Action" => typeof(Delegate),
             "Error" => typeof(JyunoError),
             "Thread" => typeof(Jyuno.Execution.JyunoThread),
-            _ => Keywords.TypeNames.GetValueOrDefault(type.Name)
+            _ => Keywords.TypeNames.GetValueOrDefault(type.Name) ?? Keywords.LibraryTypes.GetValueOrDefault(type.Name)
         };
         if (core is { IsValueType: true } && type.Nullable)
             return typeof(Nullable<>).MakeGenericType(core);
