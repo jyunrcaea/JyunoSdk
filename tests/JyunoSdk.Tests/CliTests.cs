@@ -94,6 +94,112 @@ public class CliTests
     }
 
     [Fact]
+    public void BuildsCSharp()
+    {
+        string folder = Folder();
+        Write(folder , "lib.uno" , "auto Twice, x { return x * 2 }\n");
+        string main = Write(folder , "my-game.uno" , Sample);
+        var result = Run("" , "build" , main , "--cs" , "--namespace" , "Mods");
+        Assert.Equal(0 , result.Code);
+        string code = File.ReadAllText(Path.Combine(folder , "my-game.g.cs"));
+        Assert.Contains("namespace Mods" , code);
+        Assert.Contains("public sealed partial class MyGame" , code);
+        Assert.Contains("\"lib.uno\"" , code);
+        Assert.DoesNotContain(folder , code);
+
+        string other = Path.Combine(folder , "out" , "Script.cs");
+        Assert.Equal(0 , Run("" , "build" , main , "--native-cs" , "-o" , other , "--class" , "Plugin").Code);
+        Assert.Contains("class Plugin" , File.ReadAllText(other));
+    }
+
+    [Fact]
+    public void BuildsJavaScript()
+    {
+        string folder = Folder();
+        Write(folder , "lib.uno" , "auto Twice, x { return x * 2 }\n");
+        string main = Write(folder , "main.uno" , Sample);
+        var result = Run("" , "build" , main , "--js");
+        Assert.Equal(0 , result.Code);
+        string js = Path.Combine(folder , "main.js");
+        Assert.Contains("var JyunoProgram = (function" , File.ReadAllText(js));
+
+        var node = Node(js , " jyuno \n");
+        if (node is null)
+            return;
+        Assert.Equal("20\nhi jyuno\n" , node.Value.Output);
+        Assert.Equal(7 , node.Value.Code);
+
+        string threads = Write(folder , "t.uno" , "using Jyuno\nt = Thread { }\nt.Run\n");
+        var unsupported = Run("" , "build" , threads , "--js");
+        Assert.Equal(1 , unsupported.Code);
+        Assert.Contains("Native JS에서는 스레드를 쓸수 없습니다." , unsupported.Error);
+    }
+
+    [Fact]
+    public void BuildErrors()
+    {
+        string folder = Folder();
+        string bad = Write(folder , "bad.uno" , "using Jyuno\nx = Foo 1\n");
+        var compile = Run("" , "build" , bad , "--js");
+        Assert.Equal(1 , compile.Code);
+        Assert.Contains("bad.uno:2:5: 오류: 'Foo'이(가) 정의되지 않았습니다." , compile.Error);
+        Assert.Equal(2 , Run("" , "build" , bad).Code);
+        Assert.Equal(2 , Run("" , "build" , "--js").Code);
+        Assert.Equal(1 , Run("" , "build" , Path.Combine(folder , "none.uno") , "--js").Code);
+    }
+
+    // NativeAOT 발행은 오래 걸리고 C/C++ 도구가 필요하므로 JYUNO_TEST_AOT=1일 때만 (JYUNO_SOURCE로 Jyuno.csproj를 줄 수 있음)
+    [Fact]
+    public void BuildsNativeExecutable()
+    {
+        if (Environment.GetEnvironmentVariable("JYUNO_TEST_AOT") != "1")
+            return;
+        string folder = Folder();
+        Write(folder , "lib.uno" , "auto Twice, x { return x * 2 }\n");
+        string main = Write(folder , "main.uno" , Sample);
+        string output = Path.Combine(folder , "bin");
+        var args = new List<string> { "build" , main , "--aot" , "-o" , output };
+        if (Environment.GetEnvironmentVariable("JYUNO_SOURCE") is string source && source.Length > 0)
+            args.AddRange(new[] { "--jyuno-source" , source });
+        var result = Run("" , args.ToArray());
+        Assert.True(result.Code == 0 , result.Error);
+        string exe = Path.Combine(output , OperatingSystem.IsWindows() ? "main.exe" : "main");
+        var run = Start(exe , "" , " jyuno \n" , folder);
+        Assert.Equal("20\nhi jyuno\n" , run.Output);
+        Assert.Equal(7 , run.Code);
+    }
+
+    static (int Code, string Output)? Node(string script , string input)
+    {
+        foreach (string node in new[] { Environment.GetEnvironmentVariable("JYUNO_NODE") ?? "node" , "/opt/node22/bin/node" })
+        {
+            try
+            {
+                return Start(node , $"\"{script}\"" , input , Path.GetDirectoryName(script)!);
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                // 다음 후보
+            }
+        }
+        return null;
+    }
+
+    static (int Code, string Output) Start(string file , string arguments , string input , string folder)
+    {
+        var psi = new System.Diagnostics.ProcessStartInfo(file , arguments) {
+            RedirectStandardInput = true , RedirectStandardOutput = true , UseShellExecute = false , WorkingDirectory = folder ,
+            StandardOutputEncoding = System.Text.Encoding.UTF8
+        };
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        p.StandardInput.Write(input);
+        p.StandardInput.Close();
+        string output = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        return (p.ExitCode, output.Replace("\r\n" , "\n"));
+    }
+
+    [Fact]
     public void LibrariesOption()
     {
         string folder = Folder();
