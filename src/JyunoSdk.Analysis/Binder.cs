@@ -587,7 +587,8 @@ sealed class Binder
             }
             case IndexExpr index:
                 Resolve(index.Target , scope , ns);
-                Resolve(index.Index , scope , ns);
+                foreach (var item in index.Items)
+                    Resolve(item , scope , ns);
                 return null;
             case CallExpr call:
                 var callee = Resolve(call.Callee , scope , ns);
@@ -650,7 +651,8 @@ sealed class Binder
         LiteralExpr { Kind: LiteralKind.Bool } => typeof(bool),
         LiteralExpr { Kind: LiteralKind.Integer } => typeof(long),
         LiteralExpr { Kind: LiteralKind.Real } => typeof(double),
-        ListExpr => typeof(List<>),
+        // 2.0-preview.5부터 [1, 2]는 배열 (List<long> xs = [1, 2]처럼 타입을 적으면 리스트)
+        ListExpr => typeof(Array),
         LambdaExpr => typeof(Delegate),
         CastExpr cast => TypeOf(cast.Type),
         BinaryExpr { Op: BinaryOp.Add } add when GuessType(add.Left) == typeof(string) || GuessType(add.Right) == typeof(string) => typeof(string),

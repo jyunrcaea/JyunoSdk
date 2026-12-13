@@ -30,7 +30,7 @@ public static class Program
                                  AOT(Native C#): 프로그램에 넣어 컴파일할 C# 코드를 만듭니다.
   jyuno build <파일> --js [-o <파일.js>] [--global-name <이름>]
                                  Native JS: Node.js나 브라우저에서 도는 JavaScript 파일을 만듭니다.
-  jyuno build <파일> --aot [-o <폴더>] [-r <런타임 ID>]
+  jyuno build <파일> --aot [-o <폴더>] [-r <런타임 ID>] [--framework <net11.0>]
                                  NativeAOT 실행 파일을 만듭니다. (.NET SDK와 C/C++ 도구 필요, 기본 폴더 bin)
   jyuno lsp                      Jyuno 언어 서버(LSP)를 표준 입출력으로 실행합니다.
   jyuno --version                버전을 출력합니다.
@@ -280,6 +280,10 @@ sealed class CliOptions
     public string? RuntimeId { get; private set; }
     /// <summary>build --aot: NuGet 패키지 대신 쓸 Jyuno.csproj (Jyuno를 고치면서 시험할 때)</summary>
     public string? JyunoSource { get; private set; }
+    /// <summary>build --aot: Jyuno.Build(와 Jyuno) 패키지를 nuget.org와 함께 찾을 로컬 폴더 (배포하기 전에 시험할 때)</summary>
+    public string? PackageSource { get; private set; }
+    /// <summary>build --aot: 대상 프레임워크 (null이면 jyuno가 실행 중인 .NET 버전)</summary>
+    public string? Framework { get; private set; }
 
     public static CliOptions Parse(string[] args)
     {
@@ -366,6 +370,12 @@ sealed class CliOptions
                     break;
                 case "-r" or "--runtime":
                     options.RuntimeId = value();
+                    break;
+                case "-f" or "--framework":
+                    options.Framework = value().ToLowerInvariant();
+                    break;
+                case "--package-source":
+                    options.PackageSource = value();
                     break;
                 case "--jyuno-source":
                     options.JyunoSource = value();

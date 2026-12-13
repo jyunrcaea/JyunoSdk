@@ -40,7 +40,7 @@ public class DiagnosticTests
     {
         var document = JyunoDocument.Analyze("""
             using Jyuno
-            auto Add2, x, y {
+            auto Add2 { x, y =>
                 return x + y
             }
             Console.WriteLine (Add2 1 2)
@@ -124,7 +124,7 @@ public class DiagnosticTests
     public void ImportedFileErrorsPointAtImport()
     {
         string dir = Directory.CreateTempSubdirectory("jyuno-sdk-").FullName;
-        File.WriteAllText(Path.Combine(dir , "lib.uno") , "auto Twice, x { return x * 2 }\nbad = Nope 1\n");
+        File.WriteAllText(Path.Combine(dir , "lib.uno") , "auto Twice { x => return x * 2 }\nbad = Nope 1\n");
         string main = Path.Combine(dir , "main.uno");
         var document = JyunoDocument.Analyze("using Jyuno\nimport \"lib.uno\"\nConsole.WriteLine (Twice 2)\n" , path: main);
         var diagnostic = Assert.Single(document.Diagnostics);
@@ -132,10 +132,10 @@ public class DiagnosticTests
         Assert.Contains("lib.uno" , diagnostic.Message);
         Assert.Equal(1 , diagnostic.Range.Start.Line);
 
-        File.WriteAllText(Path.Combine(dir , "lib.uno") , "auto Twice, x { return x * 2 }\n");
+        File.WriteAllText(Path.Combine(dir , "lib.uno") , "auto Twice { x => return x * 2 }\n");
         Assert.Empty(JyunoDocument.Analyze("using Jyuno\nimport \"lib.uno\"\nConsole.WriteLine (Twice 2)\n" , path: main).Diagnostics);
         // 열린 문서의 내용 (저장하지 않은 것)을 먼저 읽음
-        var options = new AnalyzerOptions { ReadFile = path => path.EndsWith("lib.uno") ? "auto Twice, x { return x * 2 }\nbad = Nope 1\n" : null };
+        var options = new AnalyzerOptions { ReadFile = path => path.EndsWith("lib.uno") ? "auto Twice { x => return x * 2 }\nbad = Nope 1\n" : null };
         Assert.Single(JyunoDocument.Analyze("import \"lib.uno\"\n" , options , main).Diagnostics);
     }
 
@@ -161,13 +161,13 @@ public class BinderTests
 {
     const string Code = """
         using Jyuno
-        auto Add2, x, y {
+        auto Add2 { x, y =>
             sum = x + y
             return sum
         }
         namespace Game {
             namespace Items {
-                void Spawn, string name { Console.WriteLine name }
+                void Spawn { string name => Console.WriteLine name }
             }
             void Start {
                 Items.Spawn "sword"
@@ -294,7 +294,7 @@ public class BinderTests
     {
         string dir = Directory.CreateTempSubdirectory("jyuno-sdk-").FullName;
         string lib = Path.Combine(dir , "lib.uno");
-        File.WriteAllText(lib , "// 라이브러리\nauto Twice, x { return x * 2 }\nshared = 1\n");
+        File.WriteAllText(lib , "// 라이브러리\nauto Twice { x => return x * 2 }\nshared = 1\n");
         var document = JyunoDocument.Analyze("import \"lib.uno\"\nx = Twice shared\n" , path: Path.Combine(dir , "main.uno"));
         Assert.Empty(document.Diagnostics);
         var twice = document.OccurrenceAt(new TextPosition(1 , 5))!;

@@ -44,7 +44,7 @@ public class CliTests
     public void RunsFileInBothModes(string mode)
     {
         string folder = Folder();
-        Write(folder , "lib.uno" , "auto Twice, x { return x * 2 }\n");
+        Write(folder , "lib.uno" , "auto Twice { x => return x * 2 }\n");
         string main = Write(folder , "main.uno" , Sample);
         var (code, output, error) = Run(" jyuno \n" , "run" , main , mode);
         Assert.Equal("" , error);
@@ -58,7 +58,7 @@ public class CliTests
     public void ImportPolicyCanBeChanged()
     {
         string folder = Folder();
-        Write(folder , "lib.uno" , "auto Twice, x { return x * 2 }\n");
+        Write(folder , "lib.uno" , "auto Twice { x => return x * 2 }\n");
         string main = Write(folder , "main.uno" , Sample);
         var (code, _, error) = Run("" , main , "--no-import");
         Assert.Equal(1 , code);
@@ -87,7 +87,7 @@ public class CliTests
         Assert.Equal("1\n" , run.Output);
         Assert.Contains("throw.uno:3: 오류: 잡지 않은 throw: boom" , run.Error);
 
-        string deep = Write(folder , "deep.uno" , "void F, int d { F d + 1 }\nF 0\n");
+        string deep = Write(folder , "deep.uno" , "void F { int d => F d + 1 }\nF 0\n");
         var limit = Run("" , deep , "--call-depth" , "50");
         Assert.Equal(1 , limit.Code);
         Assert.Contains("50" , limit.Error);
@@ -97,7 +97,7 @@ public class CliTests
     public void BuildsCSharp()
     {
         string folder = Folder();
-        Write(folder , "lib.uno" , "auto Twice, x { return x * 2 }\n");
+        Write(folder , "lib.uno" , "auto Twice { x => return x * 2 }\n");
         string main = Write(folder , "my-game.uno" , Sample);
         var result = Run("" , "build" , main , "--cs" , "--namespace" , "Mods");
         Assert.Equal(0 , result.Code);
@@ -116,7 +116,7 @@ public class CliTests
     public void BuildsJavaScript()
     {
         string folder = Folder();
-        Write(folder , "lib.uno" , "auto Twice, x { return x * 2 }\n");
+        Write(folder , "lib.uno" , "auto Twice { x => return x * 2 }\n");
         string main = Write(folder , "main.uno" , Sample);
         var result = Run("" , "build" , main , "--js");
         Assert.Equal(0 , result.Code);
@@ -148,21 +148,112 @@ public class CliTests
         Assert.Equal(1 , Run("" , "build" , Path.Combine(folder , "none.uno") , "--js").Code);
     }
 
-    // NativeAOT 발행은 오래 걸리고 C/C++ 도구가 필요하므로 JYUNO_TEST_AOT=1일 때만 (JYUNO_SOURCE로 Jyuno.csproj를 줄 수 있음)
+    // AOT의 import는 만들 때 함께 넣으므로, 실행 중에 정해지는 import는 컴파일 오류처럼 파일:줄:칸으로 알려줌
+    [Theory]
+    [InlineData("--aot")]
+    [InlineData("--cs")]
+    public void ReportsImportsThatAotCannotInclude(string target)
+    {
+        string folder = Folder();
+        Write(folder , "lib.uno" , "auto Twice { x => return x * 2 }\n");
+        string dynamic = Write(folder , "dynamic.uno" , "using Jyuno\nconst string Name = \"lib.uno\"\nimport Name\npath = \"lib.uno\"\nimport path\n");
+        var result = Run("" , "build" , dynamic , target);
+        Assert.Equal(1 , result.Code);
+        Assert.Contains("dynamic.uno:5:1: 오류: AOT(Native C#)에서는 경로를 실행 중에 정하는 import" , result.Error);
+
+        string nested = Write(folder , "nested.uno" , "using Jyuno\nimport \"lib.uno\"\nif Twice 1 == 2 {\n    import \"lib.uno\"\n}\n");
+        result = Run("" , "build" , nested , target);
+        Assert.Equal(1 , result.Code);
+        Assert.Contains("nested.uno:4:5: 오류: AOT(Native C#)에서는 함수나 블록 안의 import" , result.Error);
+
+        // import한 파일에 있으면 그 파일의 위치
+        string main = Write(folder , "main.uno" , "using Jyuno\nimport \"nested.uno\"\n");
+        result = Run("" , "build" , main , target);
+        Assert.Equal(1 , result.Code);
+        Assert.Contains("nested.uno:4:5: 오류: " , result.Error);
+        // 실행에서는 됨
+        Assert.Equal("" , Run("" , "run" , dynamic).Error);
+    }
+
+    [Fact]
+    public void ChecksNativeOptions()
+    {
+        string folder = Folder();
+        string main = Write(folder , "main.uno" , "using Jyuno\nConsole.WriteLine 1\n");
+        string other = OperatingSystem.IsWindows() ? "linux-x64" : "win-x64";
+        var result = Run("" , "build" , main , "--aot" , "-r" , other);
+        Assert.Equal(2 , result.Code);
+        Assert.Contains("다른 운영체제용으로 만들 수 없습니다" , result.Error);
+        Assert.Equal(2 , Run("" , "build" , main , "--aot" , "--framework" , "netstandard2.1").Code);
+        Assert.Equal(2 , Run("" , "build" , main , "--aot" , "--framework" , "net6.0").Code);
+        Assert.Equal("Linux" , Build.TargetOS("linux-musl-arm64"));
+        Assert.Equal("macOS" , Build.TargetOS("osx-arm64"));
+        Assert.Null(Build.TargetOS("linux-bionic-arm64"));
+    }
+
+    [Fact]
+    public void CreatesNativeProject()
+    {
+        string folder = Folder();
+        // 예전 jyuno가 남긴 코드는 지움
+        Write(folder , "Script.g.cs" , "class Old { }");
+        string script = Path.Combine(folder , "a;b 100%.uno");
+        var options = CliOptions.Parse(new[] { "--aot" , "--framework" , "net10.0" , "--libraries" , "console,math" , "--import-any" , "--package-source" , folder , script });
+        Build.CreateProject(folder , "a;b" , script , options);
+        Assert.False(File.Exists(Path.Combine(folder , "Script.g.cs")));
+        string project = File.ReadAllText(Path.Combine(folder , "app.csproj"));
+        Assert.Contains("<TargetFramework>net10.0</TargetFramework>" , project);
+        Assert.Contains($"<PackageReference Include=\"Jyuno.Build\" Version=\"{Program.SdkVersion}\" />" , project);
+        Assert.Contains("a%3Bb 100%25.uno\"" , project);
+        Assert.Contains("Libraries=\"console,math\" Import=\"any\"" , project);
+        Assert.Contains("<RestoreAdditionalProjectSources>" , project);
+        // import 정책은 만들 때만 쓰고 실행 파일에는 넣지 않음
+        Assert.DoesNotContain("ImportPolicy" , File.ReadAllText(Path.Combine(folder , "Program.cs")));
+    }
+
+    [Fact]
+    public void CollectsTrimWarnings()
+    {
+        string log = """
+            ILC : Trim analysis warning IL2026: Jyuno.A: one [C:\tmp\app.csproj]
+            /src/B.cs(3): AOT analysis warning IL3050: Jyuno.B: two [/tmp/app.csproj::TargetFramework=net11.0]
+            /src/Jyuno/Runtime.cs(1,1): warning IL2070: Jyuno를 빌드할 때의 분석기 경고 [/src/Jyuno/Jyuno.csproj]
+            app.cs(1,1): warning CS0168: 다른 경고 [/tmp/app.csproj]
+            ILC : Trim analysis warning IL2026: Jyuno.A: one [C:\tmp\app.csproj]
+            ILC : Trim analysis warning IL2026: Jyuno.C: three [C:\tmp\app.csproj]
+            """.Replace("\r\n" , "\n");
+        var warnings = Build.TrimWarnings(log);
+        Assert.Equal(new[] { "IL2026" , "IL3050" , "IL2026" } , warnings.Select(w => w.Code));
+        Assert.Equal("ILC : Trim analysis warning IL2026: Jyuno.A: one" , warnings[0].Text);
+        StringWriter error = new();
+        Build.WriteTrimWarnings(warnings , "publish.log" , error);
+        Assert.Contains("트리밍/AOT 경고 3개 (IL2026 2개, IL3050 1개)" , error.ToString());
+        Assert.Contains("publish.log" , error.ToString());
+        error = new();
+        Build.WriteTrimWarnings(new() , "publish.log" , error);
+        Assert.Equal("" , error.ToString());
+    }
+
+    // NativeAOT 발행은 오래 걸리고 C/C++ 도구가 필요하므로 JYUNO_TEST_AOT=1일 때만
+    // (JYUNO_SOURCE: Jyuno.csproj, JYUNO_PACKAGES: 배포하지 않은 Jyuno.Build 패키지가 있는 폴더)
     [Fact]
     public void BuildsNativeExecutable()
     {
         if (Environment.GetEnvironmentVariable("JYUNO_TEST_AOT") != "1")
             return;
         string folder = Folder();
-        Write(folder , "lib.uno" , "auto Twice, x { return x * 2 }\n");
+        Write(folder , "lib.uno" , "auto Twice { x => return x * 2 }\n");
         string main = Write(folder , "main.uno" , Sample);
         string output = Path.Combine(folder , "bin");
         var args = new List<string> { "build" , main , "--aot" , "-o" , output };
         if (Environment.GetEnvironmentVariable("JYUNO_SOURCE") is string source && source.Length > 0)
             args.AddRange(new[] { "--jyuno-source" , source });
+        if (Environment.GetEnvironmentVariable("JYUNO_PACKAGES") is string packages && packages.Length > 0)
+            args.AddRange(new[] { "--package-source" , packages });
         var result = Run("" , args.ToArray());
-        Assert.True(result.Code == 0 , result.Error);
+        Assert.True(result.Code == 0 , result.Output + result.Error);
+        // AOT로 만든 실행 파일에는 컴파일러가 들어가지 않고 트리밍/AOT 경고가 없음 (Jyuno 2.0.0-preview.6부터)
+        Assert.DoesNotContain("트리밍/AOT 경고" , result.Error);
         string exe = Path.Combine(output , OperatingSystem.IsWindows() ? "main.exe" : "main");
         var run = Start(exe , "" , " jyuno \n" , folder);
         Assert.Equal("20\nhi jyuno\n" , run.Output);
@@ -272,7 +363,7 @@ public class ReplTests
     [Fact]
     public void ReadsMultiLineInput()
     {
-        var (output, error) = Repl("auto F, a {\n  if a > 1 {\n    return a * 2\n  }\n  return 0\n}\nF 4\ny = 1 +\n  2\ny\nxs = [1,\n 2]\nxs.Count\n/* 주석\n*/ 5\n");
+        var (output, error) = Repl("auto F { a =>\n  if a > 1 {\n    return a * 2\n  }\n  return 0\n}\nF 4\ny = 1 +\n  2\ny\nxs = [1,\n 2]\nxs.Length\n/* 주석\n*/ 5\n");
         Assert.Equal("" , error);
         Assert.Equal("8\n3\n2\n5\n" , output);
     }
