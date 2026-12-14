@@ -20,6 +20,7 @@ Each feature is also published as a NuGet library (`JyunoSdk.Analysis`, `JyunoSd
 | Package | Description |
 | --- | --- |
 | `JyunoSdk` | The `jyuno` command as a dotnet tool (REPL, run, check, format, lsp) |
+| `Jyuno.Build` | MSBuild integration: compiles `.uno` scripts in a C# project to AOT (Native C#) code during the build |
 | `JyunoSdk.Analysis` | Library that analyzes Jyuno code without running it (tokens with positions, name resolution, scopes, diagnostics, formatting, library docs) |
 | `JyunoSdk.LanguageServer` | Language Server Protocol 3.17 implementation (JSON-RPC over standard I/O, no external dependencies) |
 
@@ -56,7 +57,7 @@ jyuno build <file> --cs [-o <file.cs>] [--namespace <name>] [--class <name>]
                                AOT (Native C#): C# source to compile into your program.
 jyuno build <file> --js [-o <file.js>] [--global-name <name>]
                                Native JS: a JavaScript file for Node.js or browsers.
-jyuno build <file> --aot [-o <folder>] [-r <runtime id>]
+jyuno build <file> --aot [-o <folder>] [-r <runtime id>] [--framework <net11.0>]
                                A NativeAOT executable. (needs the .NET SDK and C/C++ tools; default folder: bin)
 jyuno lsp                      Run the Jyuno language server (LSP) over standard I/O.
 jyuno --version                Print the version.
@@ -78,7 +79,7 @@ Options:
 $ cat hello.uno
 using Jyuno
 
-auto Add2, x, y {
+auto Add2 { x, y =>
     return x + y
 }
 
@@ -99,11 +100,11 @@ $ jyuno hello.uno
 ### Interactive prompt
 ```
 $ jyuno
->>> xs = [1, 2]
+>>> List<long> xs = [1, 2]
 >>> xs.Add 3
 >>> xs
 [1, 2, 3]
->>> auto Twice, x {
+>>> auto Twice { x =>
 ...     return x * 2
 ... }
 >>> Twice 21
@@ -129,8 +130,21 @@ jyuno build game.uno --cs          # game.g.cs: add it to your program and call 
 jyuno build game.uno --aot -o out  # out/game: a native executable that runs without .NET
 ```
 The output, error messages and line numbers are the same as `jyuno run`. Native JS does not support threads, `decimal`
-or imports whose path is computed at run time. `--aot` runs `dotnet publish -p:PublishAot=true` on a temporary project,
+or imports whose path is computed at run time. `--aot` publishes a temporary NativeAOT project that uses the `Jyuno.Build` package,
 so it needs the .NET 11 SDK and the platform's C/C++ tools (clang on Linux, Visual Studio's C++ desktop workload on Windows).
+NativeAOT cannot target another operating system, so `-r` only accepts runtime ids of the current one. Use `--framework net10.0` to pick the target framework.
+With `--cs` and `--aot`, imports work like C/C++ includes: the path must be constant and the import must be at the top level of a file.
+
+### MSBuild integration (Jyuno.Build)
+```xml
+<ItemGroup>
+  <PackageReference Include="Jyuno.Build" Version="2.0.0-preview.6" />
+  <JyunoScript Include="Scripts/game.uno" />
+</ItemGroup>
+```
+Each `JyunoScript` is compiled to a C# class before the C# compiler runs: call `MyApp.Game.Run(runtime)` (root namespace and file name).
+Script errors are build errors with file and line. Optional metadata: `Namespace`, `ClassName`, `Public`, `Libraries` (default `default`; add the same ones to the `Runtime`),
+`Import` (`folder`, `any`, `none`) and `Host` (names added with `Runtime.AddVariadicFunction`). It also works in `PublishAot` projects. Building in Visual Studio needs MSBuild 18 or later.
 
 ## Language server
 

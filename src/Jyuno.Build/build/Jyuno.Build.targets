@@ -1,0 +1,25 @@
+<Project>
+
+  <PropertyGroup>
+    <JyunoBuildTaskAssembly Condition="'$(JyunoBuildTaskAssembly)' == ''">$(MSBuildThisFileDirectory)..\tasks\netstandard2.1\Jyuno.Build.dll</JyunoBuildTaskAssembly>
+  </PropertyGroup>
+
+  <!-- dotnet build는 바로 불러오고, Visual Studio의 MSBuild(.NET Framework)는 .NET 태스크 호스트에서 실행 (MSBuild 18 이상) -->
+  <UsingTask TaskName="Jyuno.Build.GenerateJyunoScripts" AssemblyFile="$(JyunoBuildTaskAssembly)" Condition="'$(MSBuildRuntimeType)' != 'Full'" />
+  <UsingTask TaskName="Jyuno.Build.GenerateJyunoScripts" AssemblyFile="$(JyunoBuildTaskAssembly)" Runtime="NET" TaskFactory="TaskHostFactory" Condition="'$(MSBuildRuntimeType)' == 'Full'" />
+
+  <!--
+    import한 파일은 만들어 봐야 알 수 있으므로 Inputs/Outputs 없이 매번 만들고,
+    내용이 같으면 파일을 다시 쓰지 않아서 C# 컴파일은 건너뜀
+  -->
+  <Target Name="GenerateJyunoScripts" BeforeTargets="BeforeCompile;CoreCompile" Condition="'@(JyunoScript)' != ''">
+    <GenerateJyunoScripts Scripts="@(JyunoScript)" OutputDirectory="$(IntermediateOutputPath)jyuno" RootNamespace="$(RootNamespace)">
+      <Output TaskParameter="GeneratedFiles" ItemName="_JyunoGenerated" />
+    </GenerateJyunoScripts>
+    <ItemGroup>
+      <Compile Include="@(_JyunoGenerated)" />
+      <FileWrites Include="@(_JyunoGenerated)" />
+    </ItemGroup>
+  </Target>
+
+</Project>

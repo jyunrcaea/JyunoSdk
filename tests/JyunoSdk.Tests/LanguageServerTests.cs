@@ -70,7 +70,7 @@ public class LanguageServerTests
 
     const string Code = """
         using Jyuno
-        auto Add2, x, y {
+        auto Add2 { x, y =>
             return x + y
         }
         namespace Game {
@@ -256,7 +256,7 @@ public class LanguageServerTests
             ["textDocument"] = new JsonObject { ["uri"] = main } ,
             ["position"] = new JsonObject { ["line"] = 1 , ["character"] = 6 } ,
         });
-        var messages = Exchange(Initialize() , Open("auto Twice, x { return x * 2 }\n" , lib) , Open("import \"lib.uno\"\nx = Twice 2\n" , main) , definition);
+        var messages = Exchange(Initialize() , Open("auto Twice { x => return x * 2 }\n" , lib) , Open("import \"lib.uno\"\nx = Twice 2\n" , main) , definition);
         var last = messages.Last(m => m["method"]?.GetValue<string>() == "textDocument/publishDiagnostics" && m["params"]!["uri"]!.GetValue<string>() == main);
         Assert.Empty(last["params"]!["diagnostics"]!.AsArray());
         Assert.Equal(lib , ResultOf(messages , definition)!["uri"]!.GetValue<string>());

@@ -6,6 +6,11 @@ on:
     branches: [ master, next ]
   pull_request:
 
+# 같은 커밋의 Jyuno 소스로 빌드함 (Jyuno의 새 버전은 SDK보다 늦게 NuGet에 올라올 수 있음)
+# Directory.Build.props의 JyunoVersion을 올릴 때 그 버전의 Jyuno 커밋으로 함께 바꿈
+env:
+  JYUNO_REF: b00d237f3bb49f1930888d7318cd802d912e79a6  # 2.0.0-preview.6 (Jyuno #62, #63)
+
 jobs:
   test:
     strategy:
@@ -13,11 +18,64 @@ jobs:
         os: [ ubuntu-latest, windows-latest, macos-latest ]
     runs-on: ${{ matrix.os }}
     steps:
+      # Jyuno가 이 저장소 안에 있으면 이 저장소의 Directory.Build.props가 Jyuno에도 적용되므로 나란히 둠
       - uses: actions/checkout@v4
+        with:
+          path: JyunoSdk
+      - uses: actions/checkout@v4
+        with:
+          repository: jyunrcaea/Jyuno
+          ref: ${{ env.JYUNO_REF }}
+          path: Jyuno
 
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 11.0.x
 
       - name: 테스트
-        run: dotnet test tests/JyunoSdk.Tests -c Release
+        working-directory: JyunoSdk
+        run: dotnet test tests/JyunoSdk.Tests -c Release -p:JyunoSource=../Jyuno/Jyuno.csproj
+
+  # jyuno build --aot와 Jyuno.Build 패키지: 각 RID의 러너에서 NativeAOT 실행 파일을 만들고 실행까지 확인
+  # (NativeAOT는 다른 OS로 교차 컴파일할 수 없음. RID와 러너는 Jyuno의 aot-smoke와 같음)
+  aot:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: linux-x64, os: ubuntu-latest }
+          - { rid: linux-arm64, os: ubuntu-24.04-arm }
+          - { rid: win-x64, os: windows-latest }
+          - { rid: win-arm64, os: windows-11-arm }
+          - { rid: osx-arm64, os: macos-latest }
+          - { rid: osx-x64, os: macos-15-intel }
+    name: aot (${{ matrix.rid }})
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: JyunoSdk
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: JyunoSdk
+      - uses: actions/checkout@v4
+        with:
+          repository: jyunrcaea/Jyuno
+          ref: ${{ env.JYUNO_REF }}
+          path: Jyuno
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Jyuno.Build 패키지 만들기
+        run: dotnet pack src/Jyuno.Build -c Release -o packages -p:JyunoSource=../Jyuno/Jyuno.csproj
+
+      - name: NativeAOT와 패키지 테스트
+        run: |
+          export JYUNO_SOURCE="$PWD/../Jyuno/Jyuno.csproj" JYUNO_PACKAGES="$PWD/packages"
+          dotnet test tests/JyunoSdk.Tests -c Release -p:JyunoSource=../Jyuno/Jyuno.csproj \
+            --filter "FullyQualifiedName~BuildsNativeExecutable|FullyQualifiedName~PackageWorksInProject"
+        env:
+          JYUNO_TEST_AOT: 1

@@ -23,6 +23,7 @@
 | `src/JyunoSdk.Analysis` | 실행하지 않고 Jyuno 코드를 분석하는 라이브러리 (위치가 있는 토큰, 이름 해석, 영역, 진단, 포맷팅, 라이브러리 문서) |
 | `src/JyunoSdk.LanguageServer` | Language Server Protocol 3.17 구현 (표준 입출력 JSON-RPC, 외부 의존성 없음) |
 | `src/JyunoSdk.Cli` | `jyuno` 명령어 (REPL, run, check, format, build, lsp) |
+| `src/Jyuno.Build` | MSBuild 통합: C# 프로젝트의 `.uno` 파일을 빌드 중에 AOT(Native C#) 코드로 바꿈 |
 | `tests/JyunoSdk.Tests` | 테스트 |
 
 Jyuno는 NuGet의 [`Jyuno`](https://www.nuget.org/packages/Jyuno) 패키지를 사용합니다. (버전은 `Directory.Build.props`의 `JyunoVersion`)
@@ -58,7 +59,7 @@ jyuno build <파일> --cs [-o <파일.cs>] [--namespace <이름>] [--class <이�
                                AOT(Native C#): 프로그램에 넣어 컴파일할 C# 코드를 만듭니다.
 jyuno build <파일> --js [-o <파일.js>] [--global-name <이름>]
                                Native JS: Node.js나 브라우저에서 도는 JavaScript 파일을 만듭니다.
-jyuno build <파일> --aot [-o <폴더>] [-r <런타임 ID>]
+jyuno build <파일> --aot [-o <폴더>] [-r <런타임 ID>] [--framework <net11.0>]
                                NativeAOT 실행 파일을 만듭니다. (.NET SDK와 C/C++ 도구 필요, 기본 폴더 bin)
 jyuno lsp                      Jyuno 언어 서버(LSP)를 표준 입출력으로 실행합니다.
 jyuno --version                버전을 출력합니다.
@@ -80,7 +81,7 @@ jyuno --version                버전을 출력합니다.
 $ cat hello.uno
 using Jyuno
 
-auto Add2, x, y {
+auto Add2 { x, y =>
     return x + y
 }
 
@@ -101,11 +102,11 @@ $ jyuno hello.uno
 ### 대화형 프롬프트
 ```
 $ jyuno
->>> xs = [1, 2]
+>>> List<long> xs = [1, 2]
 >>> xs.Add 3
 >>> xs
 [1, 2, 3]
->>> auto Twice, x {
+>>> auto Twice { x =>
 ...     return x * 2
 ... }
 >>> Twice 21
@@ -142,8 +143,41 @@ $ ./out/game                         # .NET 없이 실행되는 실행 파일
 ```
 - `--js`: 런타임이 들어 있는 JavaScript 파일 하나입니다. 브라우저에서는 `<script src="game.js">` 뒤에 `JyunoProgram.run({ write, readLine, host })`로 실행합니다 (`--global-name`으로 이름을 바꿈). 스레드, `decimal`, 실행 중에 경로를 정하는 `import`는 쓸 수 없습니다.
 - `--cs`: 클래스 이름은 파일 이름(`my-game.uno` → `MyGame`)이고 `--class`로 바꿉니다. 만든 코드는 같은 버전의 `Jyuno` 패키지가 필요합니다.
-- `--aot`: 만든 C# 코드와 시작 코드를 임시 프로젝트에 넣고 `dotnet publish -p:PublishAot=true`를 실행합니다. .NET 11 SDK와 플랫폼의 C/C++ 도구(Linux는 clang, Windows는 Visual Studio의 "C++를 사용한 데스크톱 개발")가 필요합니다. 다른 플랫폼용은 `-r linux-arm64`처럼 정합니다.
-- `--libraries`, `--no-import`, `--import-any`, `--max-threads`, `--call-depth`는 `jyuno run`과 같고, `--aot` 실행 파일에도 그대로 들어갑니다. (실행 파일의 `import` 기준 폴더는 실행할 때의 현재 폴더)
+- `--aot`: 스크립트와 시작 코드를 임시 프로젝트에 넣고 `dotnet publish`로 NativeAOT 실행 파일을 만듭니다. (C# 코드는 아래의 [`Jyuno.Build`](#msbuild-통합-jyunobuild) 패키지가 만듦) .NET 11 SDK와 플랫폼의 C/C++ 도구(Linux는 clang, Windows는 Visual Studio의 "C++를 사용한 데스크톱 개발")가 필요합니다.
+  - 같은 운영체제의 다른 CPU용은 `-r win-arm64`처럼 정합니다. NativeAOT는 다른 운영체제용으로 만들 수 없으므로, 그런 런타임 ID는 바로 오류입니다.
+  - 대상 프레임워크는 `--framework net10.0`처럼 정합니다. (기본은 `jyuno`가 실행 중인 .NET 버전, net8.0 이상)
+  - 트리밍/AOT 경고는 만든 뒤에 종류별 개수와 함께 모아서 보여주고, 전체 로그의 위치를 알려줍니다. Jyuno 2.0.0-preview.6부터는 Jyuno에서 나오는 경고가 없습니다.
+- `--cs`와 `--aot`의 `import`는 C/C++의 include처럼 만들 때 그 파일을 함께 넣습니다. 경로가 상수이고 파일 최상위에 있어야 하며, 아니면 `파일:줄:칸: 오류:`로 알려줍니다.
+- `--libraries`, `--no-import`, `--import-any`, `--max-threads`, `--call-depth`는 `jyuno run`과 같습니다. `--no-import`와 `--import-any`는 만들 때만 쓰고(실행 파일은 파일을 불러오지 않음), 나머지는 `--aot` 실행 파일에도 그대로 들어갑니다.
+
+### MSBuild 통합 (Jyuno.Build)
+C# 프로젝트에 `Jyuno.Build` 패키지를 넣으면 `JyunoScript`로 정한 `.uno` 파일을 C# 컴파일 전에 AOT 코드로 바꿔 함께 컴파일합니다. 같은 버전의 `Jyuno`는 의존성으로 따라옵니다.
+```xml
+<ItemGroup>
+  <PackageReference Include="Jyuno.Build" Version="2.0.0-preview.6" />
+  <JyunoScript Include="Scripts/game.uno" />
+  <JyunoScript Include="Scripts/mod.uno" Namespace="Mods" ClassName="Plugin" Public="false" Libraries="console,math" Host="Game.Spawn" />
+</ItemGroup>
+```
+```cs
+var runtime = new Jyuno.Runtime().AddLibrary(Jyuno.JyunoLibrary.Default);
+runtime.Out = Console.Out;
+MyApp.Game.Run(runtime);      // RootNamespace와 파일 이름 (game.uno → Game)
+```
+| 메타데이터 | 기본값 | |
+| --- | --- | --- |
+| `Namespace` | `RootNamespace` | 만들 클래스의 네임스페이스 |
+| `ClassName` | 파일 이름 (`my-game.uno` → `MyGame`) | 만들 클래스의 이름 |
+| `Public` | `true` | `false`면 `internal` |
+| `Libraries` | `default` | 스크립트가 쓰는 라이브러리 묶음. 실행할 때 `Runtime.AddLibrary`로 같은 것을 넣습니다. |
+| `Import` | `folder` | 만들 때의 `import` 허용 범위 (`folder`: 스크립트 폴더와 하위, `any`, `none`) |
+| `Host` | | 프로그램이 `Runtime.AddVariadicFunction`으로 넣는 함수 이름 (쉼표로 나눔, 인자는 검사하지 않음) |
+
+- `import`만 하는 파일은 `JyunoScript`에 넣지 않아도 됩니다.
+- 스크립트의 오류는 파일과 줄이 있는 빌드 오류입니다 (`JY2001` 컴파일 오류, `JY3001` AOT로 만들 수 없는 코드, `JY3002` 설정이나 파일 오류).
+- `PublishAot` 프로젝트에서도 됩니다. 호스트 함수는 `Func`나 `Action`으로 넣어야 NativeAOT에서 동작합니다 (다른 델리게이트는 오류).
+- 타입이 있는 호스트 함수나 클래스(`AddFunction`, `AddType`)는 태스크가 알 수 없어서 아직 쓸 수 없습니다. 이때는 `Runtime.GenerateCSharpFile`을 직접 부르고, 클래스는 `AddType(typeof(Api))`처럼 타입을 바로 넘겨야 트리밍이 멤버를 지우지 않습니다.
+- Visual Studio에서 빌드하려면 MSBuild 18(Visual Studio 2026) 이상이 필요합니다. `dotnet build`는 .NET SDK의 버전만 맞으면 됩니다.
 
 ## 언어 서버
 
@@ -224,17 +258,30 @@ NuGet 패키지 대신 로컬에서 고치고 있는 Jyuno 소스로 빌드하�
 ```
 dotnet test tests/JyunoSdk.Tests -p:JyunoSource=../Jyuno/Jyuno.csproj
 ```
-`jyuno build --aot`를 Jyuno 소스로 시험하려면 `--jyuno-source ../Jyuno/Jyuno.csproj`를 붙입니다. NativeAOT 발행 테스트는 오래 걸려서 `JYUNO_TEST_AOT=1`일 때만 돕니다 (`JYUNO_SOURCE`에 Jyuno.csproj 경로). Native JS 테스트는 `node`가 있으면 돕니다.
+`jyuno build --aot`를 Jyuno 소스로 시험하려면 `--jyuno-source ../Jyuno/Jyuno.csproj`를 붙입니다. 아직 배포하지 않은 `Jyuno.Build`는 폴더에 패키지로 만들고 `--package-source`로 넘깁니다. NativeAOT 발행 테스트는 오래 걸려서 `JYUNO_TEST_AOT=1`일 때만, 패키지 테스트는 `JYUNO_PACKAGES`가 있을 때만 돕니다.
+```
+dotnet pack src/Jyuno.Build -c Release -o packages -p:JyunoSource=../Jyuno/Jyuno.csproj
+jyuno build main.uno --aot --jyuno-source ../Jyuno/Jyuno.csproj --package-source packages
+```
+테스트에는 같은 값을 환경 변수 `JYUNO_SOURCE`(Jyuno.csproj)와 `JYUNO_PACKAGES`(패키지 폴더)로, 절대 경로로 넘깁니다. CI는 `JYUNO_REF`의 Jyuno 소스로 이 테스트를 6개 RID에서 돌립니다.
+
+ Native JS 테스트는 `node`가 있으면 돕니다.
 Jyuno에 새 라이브러리 함수가 추가되면 `src/JyunoSdk.Analysis/LibraryDocs.cs`에 한국어 설명을 추가해 주세요. (없어도 시그니처는 보입니다)
 
 ## 위키
 [위키](https://github.com/jyunrcaea/JyunoSdk/wiki) 문서는 [`docs/wiki`](docs/wiki)에 있습니다. master에 푸시하면 Wiki 워크플로우([`wiki.yml`](.github/workflows/wiki.yml))가 위키에 그대로 올립니다. 위키를 직접 고치면 다음 동기화 때 덮어써지니 이 폴더에서 고쳐 주세요. 위키는 아직 1.x 기준입니다.
 
 ## 릴리즈
-`v1.2.3` 형식의 태그를 푸시하면 GitHub Actions가 테스트 후 운영체제별 `jyuno` 실행 파일(Windows/Linux/macOS, x64/arm64)과 NuGet 패키지를 GitHub 릴리즈에 올리고, NuGet에 `JyunoSdk`(dotnet tool), `JyunoSdk.Analysis`, `JyunoSdk.LanguageServer`를 배포합니다.
+`v1.2.3` 형식의 태그를 푸시하면 GitHub Actions가 테스트 후 운영체제별 `jyuno` 실행 파일(Windows/Linux/macOS, x64/arm64)과 NuGet 패키지를 GitHub 릴리즈에 올리고, NuGet에 `JyunoSdk`(dotnet tool), `JyunoSdk.Analysis`, `JyunoSdk.LanguageServer`, `Jyuno.Build`를 배포합니다.
+
+릴리즈 체크리스트:
+1. `Directory.Build.props`의 `Version`(SDK)과 `JyunoVersion`(Jyuno)을 함께 올립니다. `jyuno build --aot`와 `Jyuno.Build`가 만든 코드는 같은 버전의 Jyuno가 필요합니다.
+2. `.github/workflows/ci.yml`의 `JYUNO_REF`를 그 Jyuno 버전의 커밋으로 바꿉니다.
+3. CI(모든 운영체제의 테스트와 6개 RID의 NativeAOT)가 통과하는지 봅니다.
+4. 그 버전의 `Jyuno`가 NuGet에 올라온 뒤에 태그를 푸시합니다. (릴리즈 워크플로우는 NuGet의 Jyuno로 빌드함)
 ```
-git tag v2.0.0-preview.3
-git push origin v2.0.0-preview.3
+git tag v2.0.0-preview.6
+git push origin v2.0.0-preview.6
 ```
 태그 대신 Actions 탭의 Release 워크플로우를 직접 실행(Run workflow)하고 버전을 입력해도 됩니다. 이때는 선택한 브랜치의 커밋에 `v(버전)` 태그가 만들어집니다. `-`가 들어간 버전(예: `2.0.0-preview.2`)은 프리릴리즈로 올라갑니다.
 NuGet 배포는 [Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing)을 사용합니다. nuget.org의 Trusted Publishing 정책(저장소 `jyunrcaea/JyunoSdk`, 워크플로우 `release.yml`, 환경 `production`)을 먼저 만들어야 합니다.
