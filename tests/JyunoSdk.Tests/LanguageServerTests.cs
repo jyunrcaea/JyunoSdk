@@ -129,6 +129,28 @@ public class LanguageServerTests
         Assert.Contains("**namespace**" , ResultOf(messages , keyword)!["contents"]!["value"]!.GetValue<string>());
     }
 
+    [Fact]
+    public void HoverShowsTripleSlashDocumentation()
+    {
+        const string code = """
+            using Jyuno
+            /// 두 수를 **더합니다**.
+            /// 둘째 줄
+            auto Add2 { x, y =>
+                return x + y
+            }
+            // 일반 주석은 문서가 아님
+            total = Add2 1 2
+            """;
+        var add = At("textDocument/hover" , 7 , 9);
+        var total = At("textDocument/hover" , 7 , 2);
+        var messages = Exchange(Initialize() , Open(code) , add , total);
+        string text = ResultOf(messages , add)!["contents"]!["value"]!.GetValue<string>();
+        Assert.Contains("auto Add2, x, y" , text);
+        Assert.Contains("두 수를 **더합니다**.\n둘째 줄" , text);
+        Assert.DoesNotContain("일반 주석" , ResultOf(messages , total)!["contents"]!["value"]!.GetValue<string>());
+    }
+
     static List<string> Labels(JsonNode? result) => result!["items"]!.AsArray().Select(i => i!["label"]!.GetValue<string>()).ToList();
 
     [Fact]
