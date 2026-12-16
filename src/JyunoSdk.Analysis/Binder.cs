@@ -222,8 +222,45 @@ sealed class Binder
 
     ScriptSymbol Add(ScriptSymbol symbol)
     {
+        if (symbol.Kind is not (ScriptSymbolKind.Parameter or ScriptSymbolKind.ForVariable or ScriptSymbolKind.CatchVariable) && symbol.NameRange is TextRange range)
+            symbol.Documentation = DocumentationBefore(range.Start.Line);
         Symbols.Add(symbol);
         return symbol;
+    }
+
+    // 줄 번호 → 그 줄에 홀로 있는 문서 주석 (/// 뒤의 글)
+    Dictionary<int , string>? doc_lines;
+
+    /// <summary>선언 바로 위 줄들에 이어 붙은 <c>///</c> 주석 (없으면 null)</summary>
+    string? DocumentationBefore(int line)
+    {
+        if (doc_lines is null)
+        {
+            doc_lines = new();
+            foreach (var comment in tokens.Comments)
+            {
+                if (comment.Block || comment.Range.Start.Line != comment.Range.End.Line)
+                    continue;
+                string body = text.Text[comment.Start..comment.End];
+                if (!body.StartsWith("///" , StringComparison.Ordinal) || body.StartsWith("////" , StringComparison.Ordinal))
+                    continue;
+                int line_start = text.LineStart(comment.Range.Start.Line);
+                if (!string.IsNullOrWhiteSpace(text.Text[line_start..comment.Start]))
+                    continue;
+                body = body[3..];
+                if (body.StartsWith(' '))
+                    body = body[1..];
+                doc_lines[comment.Range.Start.Line] = body.TrimEnd();
+            }
+        }
+        if (doc_lines.Count is 0)
+            return null;
+        int first = line;
+        while (doc_lines.ContainsKey(first - 1))
+            first--;
+        if (first == line)
+            return null;
+        return string.Join("\n" , Enumerable.Range(first , line - first).Select(l => doc_lines[l])).Trim('\n');
     }
 
     // ---------- 2. 이름 찾기 ----------

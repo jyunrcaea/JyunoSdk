@@ -51,6 +51,8 @@ public sealed class ScriptSymbol
     public Type? GuessedType { get; internal set; }
     /// <summary>상수의 값 (원문)</summary>
     public string? ValueText { get; internal set; }
+    /// <summary>선언 바로 위의 <c>///</c> 문서 주석 (마크다운, 없으면 null)</summary>
+    public string? Documentation { get; internal set; }
     public List<Occurrence> Occurrences { get; } = new();
 
     /// <summary>선언 모양 (<c>long Mul, int x, long y</c>, <c>int x</c>, <c>namespace Game</c>)</summary>
@@ -94,6 +96,8 @@ public sealed class ScriptSymbol
     public string ToMarkdown()
     {
         List<string> parts = new() { "```jyuno\n" + Declaration + "\n```" };
+        if (!string.IsNullOrWhiteSpace(Documentation))
+            parts.Add(Documentation);
         List<string> info = new() { KindText };
         if (Kind is ScriptSymbolKind.Global or ScriptSymbolKind.Local && DeclaredType is null && !Auto)
             info.Add("타입은 쓰이는 곳에서 추론");

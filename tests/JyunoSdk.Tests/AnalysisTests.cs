@@ -199,6 +199,35 @@ public class BinderTests
     }
 
     [Fact]
+    public void ReadsTripleSlashDocumentation()
+    {
+        var document = JyunoDocument.Analyze("""
+            /// 게임 네임스페이스
+            namespace Game {
+                /// 시작합니다
+                ///
+                /// 자세한 설명
+                void Start { Console.WriteLine "start" }
+            }
+            x = 1 /// 줄 끝의 주석은 다음 선언의 문서가 아님
+            y = 2
+            //// 슬래시 4개는 문서가 아님
+            z = 3
+            /// 매개변수에는 붙지 않음
+            auto F { a => return a }
+            """);
+        string? Doc(string name) => document.Symbols.First(s => s.Name == name).Documentation;
+        Assert.Equal("게임 네임스페이스" , Doc("Game"));
+        Assert.Equal("시작합니다\n\n자세한 설명" , Doc("Start"));
+        Assert.Null(Doc("x"));
+        Assert.Null(Doc("y"));
+        Assert.Null(Doc("z"));
+        Assert.Equal("매개변수에는 붙지 않음" , Doc("F"));
+        Assert.Null(Doc("a"));
+        Assert.Contains("시작합니다" , document.Symbols.First(s => s.Name == "Start").ToMarkdown());
+    }
+
+    [Fact]
     public void ResolvesDeclarationsAndUses()
     {
         var document = JyunoDocument.Analyze(Code);
