@@ -362,6 +362,138 @@ public class BinderTests
     }
 }
 
+// 2.0.0-preview.7: constexpr 매개변수와 컬렉션, enum, switch
+public class ConstantTests
+{
+    const string Code = """
+        using Jyuno
+        constexpr fibo = [0, 1, 1, 2, 3, 5]
+        /// 숫자
+        enum Num {
+            One = 1
+            Two = 2   // 둘
+            4 = Four
+            Five
+            const int Ten = (Four + One) * Two
+        }
+        namespace Game {
+            enum Op { base = string, Add = "+", Sub = "-" }
+            int Calc { Op op, int a, constexpr int b => switch op [
+                Op.Add => a + b
+                Op.Sub => a - b
+                throw "?"
+            ] }
+        }
+        Num n = Num.Four
+        switch n [
+            Num.One => continue
+            Num.Two {
+                small = true
+            }
+            4 => Console.WriteLine (Game.Calc Game.Op.Add n fibo[5])
+        ]
+        List<Num> all = [Num.One, Num.Five]
+        """;
+
+    static ScriptSymbol Symbol(JyunoDocument document , string fullName) => document.Symbols.Single(s => s.FullName == fullName);
+
+    static List<int> Lines(JyunoDocument document , ScriptSymbol symbol) => document.Occurrences
+        .Where(o => o.Symbol == symbol || o.Namespace?.Script == symbol).Select(o => o.Range.Start.Line).ToList();
+
+    [Fact]
+    public void EnumMembersAreConstantsOfTheEnum()
+    {
+        var document = JyunoDocument.Analyze(Code);
+        Assert.Empty(document.Diagnostics);
+        var num = Symbol(document , "Num");
+        Assert.Equal(ScriptSymbolKind.Enum , num.Kind);
+        Assert.Equal("숫자" , num.Documentation);
+        Assert.Equal("enum Num { One = 1, Two = 2, Four = 4, Five = 5, Ten = (Four + One) * Two }" , num.Declaration);
+        Assert.Equal(new TextRange(new(3 , 0) , new(9 , 1)) , num.BodyRange);
+        Assert.Equal(new[] { "One" , "Two" , "Four" , "Five" , "Ten" } , num.EnumMembers.Select(m => document.Text.Text.Substring(document.Text.Offset(m.NameRange!.Value.Start) , m.Name.Length)));
+        Assert.Equal("enum Game.Op { base = string, Add = \"+\", Sub = \"-\" }" , Symbol(document , "Game.Op").Declaration);
+        Assert.Equal(typeof(string) , Symbol(document , "Game.Op.Add").GuessedType);
+        // 타입으로 쓴 이름과 enum 안에서 이름만 쓴 멤버도 참조
+        Assert.Equal(new[] { 3 , 18 , 18 , 20 , 21 , 26 , 26 , 26 } , Lines(document , num));
+        Assert.Equal(new[] { 11 , 12 , 13 , 14 , 24 } , Lines(document , Symbol(document , "Game.Op")));
+        Assert.Equal(new[] { 6 , 8 , 18 } , Lines(document , Symbol(document , "Num.Four")));
+        Assert.Contains("Four" , document.VisibleNames(new TextPosition(8 , 21)).Select(v => v.Name));
+        Assert.DoesNotContain("Four" , document.VisibleNames(new TextPosition(18 , 0)).Select(v => v.Name));
+    }
+
+    [Fact]
+    public void ResolvesNamesInSwitchCases()
+    {
+        var document = JyunoDocument.Analyze(Code);
+        Assert.DoesNotContain(document.Occurrences , o => o.Unresolved);
+        Assert.Equal(new[] { 1 , 24 } , Lines(document , Symbol(document , "fibo")));
+        // 케이스의 본문에서 처음 대입한 변수는 switch 밖의 변수와 같음
+        Assert.Equal(ScriptSymbolKind.Global , Symbol(document , "small").Kind);
+        var local = JyunoDocument.Analyze("void F { int x =>\n    switch x [\n        1 { y = 2 }\n        { y = 3 }\n    ]\n}\n");
+        Assert.Equal(ScriptSymbolKind.Local , Symbol(local , "y").Kind);
+        Assert.Equal(new[] { 2 , 3 } , Lines(local , Symbol(local , "y")));
+    }
+
+    [Fact]
+    public void ShowsConstexprInDeclarations()
+    {
+        var document = JyunoDocument.Analyze(Code);
+        Assert.Equal("constexpr auto fibo = [0, 1, 1, 2, 3, 5]" , Symbol(document , "fibo").Declaration);
+        Assert.Equal("int Game.Calc, Op op, int a, constexpr int b" , Symbol(document , "Game.Calc").Declaration);
+        var b = document.Symbols.Single(s => s.Name == "b");
+        Assert.True(b.Constexpr);
+        Assert.Equal("constexpr int b" , b.Declaration);
+        var constants = JyunoDocument.Analyze("constexpr long[] table = [\n    1,\n    2\n]\nvoid F { const int K = 1 }\n");
+        Assert.Equal("constexpr long[] table = [ ..." , Symbol(constants , "table").Declaration);
+        Assert.Equal("1" , Symbol(constants , "K").ValueText);
+    }
+
+    [Fact]
+    public void CompilerChecksConstants()
+    {
+        string First(string code) => JyunoDocument.Analyze("using Jyuno\nauto addconst { constexpr int x, constexpr y => x + y }\nn = 1\n" + code).Diagnostics.First().ToString();
+        Assert.StartsWith("4:10: error JY2001: " , First("addconst n 1\n"));
+        Assert.StartsWith("4:26: error JY2001: " , First("enum A { base = int, B = \"x\" }\n"));
+        Assert.Contains("JY2001" , First("switch n [ n => 1 ]\n"));
+        Assert.Contains("JY1001" , First("switch n [ 1 => break ]\n"));
+    }
+
+    [Fact]
+    public void ResolvesNamesInCollectionsAndGenerics()
+    {
+        var document = JyunoDocument.Analyze("""
+            using Jyuno
+            T Max2<INumber T> { T a, T b => a > b ? a : b }
+            xs = [1, 2]
+            k = 1
+            ys = [0, ...xs]
+            zs = xs[k..^k]
+            ages = ["a": k]
+            int[] w = int[k]
+            m = Max2<int> 1 k
+            """);
+        Assert.Empty(document.Diagnostics);
+        Assert.Equal(new[] { 2 , 4 , 5 } , Lines(document , Symbol(document , "xs")));
+        Assert.Equal(new[] { 3 , 5 , 5 , 6 , 7 , 8 } , Lines(document , Symbol(document , "k")));
+        Assert.Equal(new[] { 1 , 8 } , Lines(document , Symbol(document , "Max2")));
+    }
+
+    [Fact]
+    public void EveryKeywordIsDescribed()
+    {
+        Assert.Empty(Keywords.All.Except(Keywords.Info.Keys));
+    }
+
+    [Fact]
+    public void FormatsSwitchCases()
+    {
+        string code = "Console.Write (switch x [\n1 => \"one\"\n2 =>\n\"two\"\n\"more\"\n])\nswitch x [\n1 => continue\n2 {\ny = 1 +\n2\n}\n]\nenum Num {\nOne = 1\n}\n";
+        string expected = "Console.Write (switch x [\n    1 => \"one\"\n    2 =>\n        \"two\"\n    \"more\"\n])\nswitch x [\n    1 => continue\n    2 {\n        y = 1 +\n            2\n    }\n]\nenum Num {\n    One = 1\n}\n";
+        Assert.Equal(expected , Formatter.Format(code));
+        Assert.Equal(expected , Formatter.Format(expected));
+    }
+}
+
 public class CatalogTests
 {
     [Fact]

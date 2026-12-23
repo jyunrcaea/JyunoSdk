@@ -266,18 +266,27 @@ public sealed class JyunoDocument
     /// <summary>값의 멤버 앞에 있는 값의 대략적인 타입 (<c>s.</c>의 s)</summary>
     public Type? GuessType(Expr expr) => binder.GuessType(expr);
 
-    /// <summary>중괄호 블록의 범위 (접기)</summary>
+    /// <summary>중괄호 블록과 switch의 케이스 목록의 범위 (접기)</summary>
     public IEnumerable<TextRange> Blocks()
     {
         Stack<SyntaxToken> open = new();
         foreach (var token in Tokens.All)
         {
-            if (token.Kind is TokenKind.LBrace)
+            if (token.Kind is TokenKind.LBrace or TokenKind.LBracket)
                 open.Push(token);
-            else if (token.Kind is TokenKind.RBrace && open.Count > 0)
+            else if (token.Kind is TokenKind.RBracket && open.Count > 0 && open.Peek().Kind is TokenKind.LBracket)
             {
                 var start = open.Pop();
-                yield return new TextRange(start.Range.Start , token.Range.End);
+                if (start.Token.SwitchCases)
+                    yield return new TextRange(start.Range.Start , token.Range.End);
+            }
+            else if (token.Kind is TokenKind.RBrace)
+            {
+                // 닫지 않은 대괄호는 건너뜀
+                while (open.Count > 0 && open.Peek().Kind is not TokenKind.LBrace)
+                    open.Pop();
+                if (open.Count > 0)
+                    yield return new TextRange(open.Pop().Range.Start , token.Range.End);
             }
         }
     }

@@ -9,7 +9,7 @@ on:
 # 같은 커밋의 Jyuno 소스로 빌드함 (Jyuno의 새 버전은 SDK보다 늦게 NuGet에 올라올 수 있음)
 # Directory.Build.props의 JyunoVersion을 올릴 때 그 버전의 Jyuno 커밋으로 함께 바꿈
 env:
-  JYUNO_REF: b00d237f3bb49f1930888d7318cd802d912e79a6  # 2.0.0-preview.6 (Jyuno #62, #63)
+  JYUNO_REF: d6519710dedf650226375df2dfea5a60d2a91993  # 2.0.0-preview.7
 
 jobs:
   test:

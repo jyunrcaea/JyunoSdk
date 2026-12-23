@@ -154,7 +154,7 @@ $ ./out/game                         # .NET 없이 실행되는 실행 파일
 C# 프로젝트에 `Jyuno.Build` 패키지를 넣으면 `JyunoScript`로 정한 `.uno` 파일을 C# 컴파일 전에 AOT 코드로 바꿔 함께 컴파일합니다. 같은 버전의 `Jyuno`는 의존성으로 따라옵니다.
 ```xml
 <ItemGroup>
-  <PackageReference Include="Jyuno.Build" Version="2.0.0-preview.6" />
+  <PackageReference Include="Jyuno.Build" Version="2.0.0-preview.7" />
   <JyunoScript Include="Scripts/game.uno" />
   <JyunoScript Include="Scripts/mod.uno" Namespace="Mods" ClassName="Plugin" Public="false" Libraries="console,math" Host="Game.Spawn" />
 </ItemGroup>
@@ -185,12 +185,12 @@ MyApp.Game.Run(runtime);      // RootNamespace와 파일 이름 (game.uno → Ga
 
 ### 제공하는 기능
 - **진단**: Jyuno 컴파일러가 내는 문법, 이름, 타입 오류. `import`한 파일에 있는 오류는 `import` 줄에 알려줍니다.
-- **자동 완성**: 지금 위치에서 보이는 지역 변수, 파라미터, 함수, 네임스페이스, 키워드와 스니펫. `Console.` 뒤에는 네임스페이스 멤버, `s.` 뒤에는 값의 타입에 맞는 멤버(`Length`, `Trim` 등), `:` 뒤에는 함수 값으로 쓸 함수
-- **hover**: 라이브러리 함수의 시그니처와 설명, 사용자 함수의 선언, 변수의 종류와 타입, 키워드 설명
+- **자동 완성**: 지금 위치에서 보이는 지역 변수, 파라미터, 함수, 네임스페이스, `enum`, 키워드와 스니펫. `Console.` 뒤에는 네임스페이스 멤버, `Num.` 뒤에는 enum의 멤버, `s.` 뒤에는 값의 타입에 맞는 멤버(`Length`, `Trim` 등), `:` 뒤에는 함수 값으로 쓸 함수
+- **hover**: 라이브러리 함수의 시그니처와 설명, 사용자 함수의 선언(`constexpr` 매개변수 표시), enum과 멤버의 값, 변수의 종류와 타입, 키워드 설명
 - **시그니처 도움말**: 라이브러리 함수와 사용자 함수의 인자 (오버로드 포함)
-- **정의로 이동, 참조 찾기, 같은 이름 강조, 이름 바꾸기**: 지역 변수, 파라미터, `for`와 `catch` 변수, 람다, 네임스페이스와 `using` 규칙을 따름. `import`한 파일의 정의로도 이동합니다.
-- **문서 심볼**(네임스페이스별), **접기**(블록, 주석, import), **포맷팅**(들여쓰기 정리)
-- **의미 토큰**(semantic highlighting): `namespace`, `function`, `variable`, `parameter`, `keyword`, `type`, `string`, `number`, `comment`, `operator`, `property`, `method` / 수식자 `declaration`, `readonly`, `defaultLibrary`
+- **정의로 이동, 참조 찾기, 같은 이름 강조, 이름 바꾸기**: 지역 변수, 파라미터, `for`와 `catch` 변수, 람다, 네임스페이스와 `using` 규칙을 따름. enum은 타입으로 쓴 곳(`Num n`)도 찾음. `import`한 파일의 정의로도 이동합니다.
+- **문서 심볼**(네임스페이스와 enum별), **접기**(블록, switch의 케이스 목록, 주석, import), **포맷팅**(들여쓰기 정리)
+- **의미 토큰**(semantic highlighting): `namespace`, `function`, `variable`, `parameter`, `keyword`, `type`, `string`, `number`, `comment`, `operator`, `property`, `method`, `enum`, `enumMember` / 수식자 `declaration`, `readonly`, `defaultLibrary`
 - **빠른 수정**: 정의되지 않은 이름이 다른 네임스페이스에 있으면 `using` 추가
 
 ### 설정
@@ -280,8 +280,8 @@ Jyuno에 새 라이브러리 함수가 추가되면 `src/JyunoSdk.Analysis/Libra
 3. CI(모든 운영체제의 테스트와 6개 RID의 NativeAOT)가 통과하는지 봅니다.
 4. 그 버전의 `Jyuno`가 NuGet에 올라온 뒤에 태그를 푸시합니다. (릴리즈 워크플로우는 NuGet의 Jyuno로 빌드함)
 ```
-git tag v2.0.0-preview.6
-git push origin v2.0.0-preview.6
+git tag v2.0.0-preview.7
+git push origin v2.0.0-preview.7
 ```
 태그 대신 Actions 탭의 Release 워크플로우를 직접 실행(Run workflow)하고 버전을 입력해도 됩니다. 이때는 선택한 브랜치의 커밋에 `v(버전)` 태그가 만들어집니다. `-`가 들어간 버전(예: `2.0.0-preview.2`)은 프리릴리즈로 올라갑니다.
 NuGet 배포는 [Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing)을 사용합니다. nuget.org의 Trusted Publishing 정책(저장소 `jyunrcaea/JyunoSdk`, 워크플로우 `release.yml`, 환경 `production`)을 먼저 만들어야 합니다.

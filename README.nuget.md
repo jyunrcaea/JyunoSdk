@@ -138,7 +138,7 @@ With `--cs` and `--aot`, imports work like C/C++ includes: the path must be cons
 ### MSBuild integration (Jyuno.Build)
 ```xml
 <ItemGroup>
-  <PackageReference Include="Jyuno.Build" Version="2.0.0-preview.6" />
+  <PackageReference Include="Jyuno.Build" Version="2.0.0-preview.7" />
   <JyunoScript Include="Scripts/game.uno" />
 </ItemGroup>
 ```
@@ -152,12 +152,12 @@ Script errors are build errors with file and line. Optional metadata: `Namespace
 
 ### Features
 - **Diagnostics**: syntax, name and type errors from the Jyuno compiler. Errors in an `import`ed file are reported on the `import` line.
-- **Completion**: locals, parameters, functions, namespaces, keywords and snippets visible at the cursor. After `Console.` it lists namespace members, after `s.` the members for the value's type (`Length`, `Trim`, ...), and after `:` functions to use as function values.
-- **Hover**: library function signatures and docs, user function declarations, variable kinds and types, keyword docs
+- **Completion**: locals, parameters, functions, namespaces, enums, keywords and snippets visible at the cursor. After `Console.` it lists namespace members, after `Num.` the members of an enum, after `s.` the members for the value's type (`Length`, `Trim`, ...), and after `:` functions to use as function values.
+- **Hover**: library function signatures and docs, user function declarations (with `constexpr` parameters), enums and the values of their members, variable kinds and types, keyword docs
 - **Signature help**: arguments of library and user functions (with overloads)
 - **Go to definition, find references, document highlight, rename**: follows the rules for locals, parameters, `for` and `catch` variables, lambdas, namespaces and `using`. Also jumps into `import`ed files.
-- **Document symbols** (by namespace), **folding** (blocks, comments, imports), **formatting** (re-indent)
-- **Semantic tokens**: `namespace`, `function`, `variable`, `parameter`, `keyword`, `type`, `string`, `number`, `comment`, `operator`, `property`, `method` / modifiers `declaration`, `readonly`, `defaultLibrary`
+- **Document symbols** (by namespace and enum), **folding** (blocks, switch cases, comments, imports), **formatting** (re-indent)
+- **Semantic tokens**: `namespace`, `function`, `variable`, `parameter`, `keyword`, `type`, `string`, `number`, `comment`, `operator`, `property`, `method`, `enum`, `enumMember` / modifiers `declaration`, `readonly`, `defaultLibrary`
 - **Quick fix**: add a `using` when an undefined name exists in another namespace
 
 ### Settings

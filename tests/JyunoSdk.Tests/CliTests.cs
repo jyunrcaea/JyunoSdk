@@ -54,6 +54,32 @@ public class CliTests
         Assert.Equal(7 , Run("x\n" , main).Code);
     }
 
+    // 2.0.0-preview.7: constexpr 매개변수와 컬렉션, enum, switch
+    [Theory]
+    [InlineData("--interpret")]
+    [InlineData("--jit")]
+    public void RunsConstantsAndSwitch(string mode)
+    {
+        string main = Write(Folder() , "main.uno" , """
+            using Jyuno
+            enum Num { One = 1, Two = 2, 4 = Four }
+            constexpr fibo = [0, 1, 1, 2, 3, 5]
+            auto AddConst { constexpr int x, constexpr y => x + y }
+            Console.WriteLine (AddConst Num.Four fibo[5])
+            for x in [1, 3] {
+                Console.WriteLine (switch x [
+                    Num.One => "one"
+                    "more"
+                ])
+            }
+            """);
+        var (code, output, error) = Run("" , main , mode);
+        Assert.Equal("" , error);
+        Assert.Equal("9\none\nmore\n" , output);
+        Assert.Equal(0 , code);
+        Assert.Equal(0 , Run("" , "check" , main).Code);
+    }
+
     [Fact]
     public void ImportPolicyCanBeChanged()
     {
@@ -161,7 +187,7 @@ public class CliTests
         Assert.Equal(1 , result.Code);
         Assert.Contains("dynamic.uno:5:1: 오류: AOT(Native C#)에서는 경로를 실행 중에 정하는 import" , result.Error);
 
-        string nested = Write(folder , "nested.uno" , "using Jyuno\nimport \"lib.uno\"\nif Twice 1 == 2 {\n    import \"lib.uno\"\n}\n");
+        string nested = Write(folder , "nested.uno" , "using Jyuno\nimport \"lib.uno\"\nif (Twice 1) == 2 {\n    import \"lib.uno\"\n}\n");
         result = Run("" , "build" , nested , target);
         Assert.Equal(1 , result.Code);
         Assert.Contains("nested.uno:4:5: 오류: AOT(Native C#)에서는 함수나 블록 안의 import" , result.Error);
@@ -366,6 +392,14 @@ public class ReplTests
         var (output, error) = Repl("auto F { a =>\n  if a > 1 {\n    return a * 2\n  }\n  return 0\n}\nF 4\ny = 1 +\n  2\ny\nxs = [1,\n 2]\nxs.Length\n/* 주석\n*/ 5\n");
         Assert.Equal("" , error);
         Assert.Equal("8\n3\n2\n5\n" , output);
+    }
+
+    [Fact]
+    public void KeepsConstantsBetweenSnippets()
+    {
+        var (output, error) = Repl("enum Num {\n  One = 1\n  Two\n}\nauto AddConst { constexpr Num x, constexpr y => x + y }\nAddConst Num.Two 3\nswitch 2 [\n  Num.One => \"one\"\n  Num.Two => \"two\"\n  \"more\"\n]\n");
+        Assert.Equal("" , error);
+        Assert.Equal("5\n\"two\"\n" , output);
     }
 
     [Fact]

@@ -242,6 +242,55 @@ public class LanguageServerTests
     }
 
     [Fact]
+    public void SupportsEnumsAndSwitch()
+    {
+        const string code = """
+            using Jyuno
+            enum Num {
+                One = 1
+                2 = Two
+            }
+            auto Name { constexpr Num n => switch n [
+                Num.One => "one"
+                "more"
+            ] }
+            x = Num.
+            switch Name\u0020
+            """;
+        var completion = At("textDocument/completion" , 9 , 8);
+        var hover = At("textDocument/hover" , 5 , 23);
+        var member = At("textDocument/hover" , 6 , 9);
+        var rename = At("textDocument/rename" , 6 , 5 , new JsonObject { ["newName"] = "Number" });
+        var keyword_rename = At("textDocument/rename" , 6 , 5 , new JsonObject { ["newName"] = "switch" });
+        var signature = At("textDocument/signatureHelp" , 10 , 12);
+        var document = new JsonObject { ["textDocument"] = new JsonObject { ["uri"] = Uri } };
+        var symbols = Request("textDocument/documentSymbol" , document.DeepClone());
+        var folding = Request("textDocument/foldingRange" , document.DeepClone());
+        var tokens = Request("textDocument/semanticTokens/full" , document.DeepClone());
+        var messages = Exchange(Initialize() , Open(code) , completion , hover , member , rename , keyword_rename , signature , symbols , folding , tokens);
+
+        Assert.Equal(new[] { "One" , "Two" } , Labels(ResultOf(messages , completion)));
+        Assert.Contains("enum Num { One = 1, Two = 2 }" , ResultOf(messages , hover)!["contents"]!["value"]!.GetValue<string>());
+        Assert.Contains("Num.One = 1" , ResultOf(messages , member)!["contents"]!["value"]!.GetValue<string>());
+        // 선언, 매개변수의 타입, 케이스 ('x = Num.'은 문법 오류라서 빠짐)
+        Assert.Equal(new[] { 1 , 5 , 6 } , ResultOf(messages , rename)!["changes"]![Uri]!.AsArray().Select(e => e!["range"]!["start"]!["line"]!.GetValue<int>()).Order());
+        Assert.NotNull(messages.Single(m => m["id"]?.GetValue<int>() == keyword_rename["id"]!.GetValue<int>())["error"]);
+        Assert.Equal("auto Name, constexpr Num n" , ResultOf(messages , signature)!["signatures"]![0]!["label"]!.GetValue<string>());
+
+        var num = ResultOf(messages , symbols)!.AsArray().First(s => s!["name"]!.GetValue<string>() == "Num")!;
+        Assert.Equal(10 , num["kind"]!.GetValue<int>());
+        Assert.Equal(4 , num["range"]!["end"]!["line"]!.GetValue<int>());
+        Assert.Equal(new[] { "One" , "Two" } , num["children"]!.AsArray().Select(c => c!["name"]!.GetValue<string>()));
+        // switch의 케이스 목록도 접음
+        Assert.Contains(ResultOf(messages , folding)!.AsArray() , r => r!["startLine"]!.GetValue<int>() == 5 && r["endLine"]!.GetValue<int>() == 7);
+
+        var data = ResultOf(messages , tokens)!["data"]!.AsArray().Select(d => d!.GetValue<int>()).Chunk(5).ToList();
+        int type(string name) => Array.IndexOf(JyunoLanguageServer.SemanticTokenTypes , name);
+        Assert.Equal(3 , data.Count(d => d[3] == type("enum")));
+        Assert.Equal(3 , data.Count(d => d[3] == type("enumMember")));
+    }
+
+    [Fact]
     public void QuickFixAddsUsing()
     {
         var action = Request("textDocument/codeAction" , new JsonObject {
