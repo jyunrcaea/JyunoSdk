@@ -142,19 +142,20 @@ out/game을(를) 만들었습니다.
 $ ./out/game                         # .NET 없이 실행되는 실행 파일
 ```
 - `--js`: 런타임이 들어 있는 JavaScript 파일 하나입니다. 브라우저에서는 `<script src="game.js">` 뒤에 `JyunoProgram.run({ write, readLine, host })`로 실행합니다 (`--global-name`으로 이름을 바꿈). 스레드, `decimal`, 실행 중에 경로를 정하는 `import`는 쓸 수 없습니다.
-- `--cs`: 클래스 이름은 파일 이름(`my-game.uno` → `MyGame`)이고 `--class`로 바꿉니다. 만든 코드는 같은 버전의 `Jyuno` 패키지가 필요합니다.
+- `--cs`: 클래스 이름은 파일 이름(`my-game.uno` → `MyGame`)이고 `--class`로 바꿉니다. 만든 코드는 같은 버전의 `Jyuno` 패키지가 필요하므로, Jyuno를 올리면 코드도 다시 만드세요.
 - `--aot`: 스크립트와 시작 코드를 임시 프로젝트에 넣고 `dotnet publish`로 NativeAOT 실행 파일을 만듭니다. (C# 코드는 아래의 [`Jyuno.Build`](#msbuild-통합-jyunobuild) 패키지가 만듦) .NET 11 SDK와 플랫폼의 C/C++ 도구(Linux는 clang, Windows는 Visual Studio의 "C++를 사용한 데스크톱 개발")가 필요합니다.
   - 같은 운영체제의 다른 CPU용은 `-r win-arm64`처럼 정합니다. NativeAOT는 다른 운영체제용으로 만들 수 없으므로, 그런 런타임 ID는 바로 오류입니다.
   - 대상 프레임워크는 `--framework net10.0`처럼 정합니다. (기본은 `jyuno`가 실행 중인 .NET 버전, net8.0 이상)
   - 트리밍/AOT 경고는 만든 뒤에 종류별 개수와 함께 모아서 보여주고, 전체 로그의 위치를 알려줍니다. Jyuno 2.0.0-preview.6부터는 Jyuno에서 나오는 경고가 없습니다.
 - `--cs`와 `--aot`의 `import`는 C/C++의 include처럼 만들 때 그 파일을 함께 넣습니다. 경로가 상수이고 파일 최상위에 있어야 하며, 아니면 `파일:줄:칸: 오류:`로 알려줍니다.
+- `--cs`와 `--aot`는 상수 계산이 모두 올바를 때만 만듭니다. `5 / 0`이나 `n / 0`처럼 언제나 오류가 나는 계산은 실행하지 않는 줄에 있어도 `파일:줄:칸: 오류:`로 알려줍니다. (Jyuno 2.0.0-preview.8부터)
 - `--libraries`, `--no-import`, `--import-any`, `--max-threads`, `--call-depth`는 `jyuno run`과 같습니다. `--no-import`와 `--import-any`는 만들 때만 쓰고(실행 파일은 파일을 불러오지 않음), 나머지는 `--aot` 실행 파일에도 그대로 들어갑니다.
 
 ### MSBuild 통합 (Jyuno.Build)
 C# 프로젝트에 `Jyuno.Build` 패키지를 넣으면 `JyunoScript`로 정한 `.uno` 파일을 C# 컴파일 전에 AOT 코드로 바꿔 함께 컴파일합니다. 같은 버전의 `Jyuno`는 의존성으로 따라옵니다.
 ```xml
 <ItemGroup>
-  <PackageReference Include="Jyuno.Build" Version="2.0.0-preview.7" />
+  <PackageReference Include="Jyuno.Build" Version="2.0.0-preview.8" />
   <JyunoScript Include="Scripts/game.uno" />
   <JyunoScript Include="Scripts/mod.uno" Namespace="Mods" ClassName="Plugin" Public="false" Libraries="console,math" Host="Game.Spawn" />
 </ItemGroup>
@@ -280,8 +281,8 @@ Jyuno에 새 라이브러리 함수가 추가되면 `src/JyunoSdk.Analysis/Libra
 3. CI(모든 운영체제의 테스트와 6개 RID의 NativeAOT)가 통과하는지 봅니다.
 4. 그 버전의 `Jyuno`가 NuGet에 올라온 뒤에 태그를 푸시합니다. (릴리즈 워크플로우는 NuGet의 Jyuno로 빌드함)
 ```
-git tag v2.0.0-preview.7
-git push origin v2.0.0-preview.7
+git tag v2.0.0-preview.8
+git push origin v2.0.0-preview.8
 ```
 태그 대신 Actions 탭의 Release 워크플로우를 직접 실행(Run workflow)하고 버전을 입력해도 됩니다. 이때는 선택한 브랜치의 커밋에 `v(버전)` 태그가 만들어집니다. `-`가 들어간 버전(예: `2.0.0-preview.2`)은 프리릴리즈로 올라갑니다.
 NuGet 배포는 [Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing)을 사용합니다. nuget.org의 Trusted Publishing 정책(저장소 `jyunrcaea/JyunoSdk`, 워크플로우 `release.yml`, 환경 `production`)을 먼저 만들어야 합니다.
