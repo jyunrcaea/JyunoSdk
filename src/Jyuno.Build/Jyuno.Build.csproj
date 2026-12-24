@@ -14,6 +14,8 @@
     <!-- 태스크와 Jyuno 컴파일러는 tasks/netstandard2.1에 (lib이 아니므로 프로그램이 참조하지 않음) -->
     <BuildOutputTargetFolder>tasks</BuildOutputTargetFolder>
     <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);JyunoBuildIncludeCompiler</TargetsForTfmSpecificBuildOutput>
+    <!-- netstandard는 NuGet 패키지의 dll을 출력에 복사하지 않아서, 켜지 않으면 아래 타겟이 NuGet의 Jyuno.dll을 찾지 못하고 패키지에서 빠짐 -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <!-- NU5100: lib 밖의 어셈블리, NU5128: 의존성 그룹의 lib이 없음 (둘 다 일부러) -->
     <NoWarn>$(NoWarn);NU5100;NU5128</NoWarn>
   </PropertyGroup>
@@ -38,8 +40,10 @@
   <!-- 태스크가 부르는 Jyuno.dll을 태스크 옆에 넣음 -->
   <Target Name="JyunoBuildIncludeCompiler" DependsOnTargets="ResolveReferences">
     <ItemGroup>
-      <BuildOutputInPackage Include="@(ReferenceCopyLocalPaths)" Condition="'%(Filename)%(Extension)' == 'Jyuno.dll'" />
+      <JyunoCompiler Include="@(ReferenceCopyLocalPaths)" Condition="'%(Filename)%(Extension)' == 'Jyuno.dll'" />
+      <BuildOutputInPackage Include="@(JyunoCompiler)" />
     </ItemGroup>
+    <Error Condition="'@(JyunoCompiler)' == ''" Text="Jyuno.dll을 찾지 못해서 Jyuno.Build 패키지에 넣을 수 없습니다." />
   </Target>
 
 </Project>

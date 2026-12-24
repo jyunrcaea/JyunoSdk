@@ -76,7 +76,8 @@ public static class Formatter
             switch (token.Kind)
             {
                 case TokenKind.LBrace or TokenKind.LParen or TokenKind.LBracket:
-                    open.Push((token.Kind, level));
+                    // switch의 케이스를 여는 대괄호 안에서는 중괄호처럼 줄바꿈이 케이스를 나눔
+                    open.Push((token.Token.SwitchCases ? TokenKind.LBrace : token.Kind, level));
                     break;
                 case TokenKind.RBrace or TokenKind.RParen or TokenKind.RBracket:
                     if (open.Count > 0)

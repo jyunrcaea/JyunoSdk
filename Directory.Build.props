@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <!-- SDK와 Jyuno의 버전(아래 JyunoVersion)은 함께 올림 (README의 릴리즈 체크리스트) -->
-    <Version>2.0.0-preview.6</Version>
+    <Version>2.0.0-preview.8</Version>
     <Authors>jyunrcaea</Authors>
     <Company>jyunrcaea</Company>
     <Product>JyunoSdk</Product>
@@ -30,7 +30,7 @@
       dotnet build -p:JyunoSource=../Jyuno/Jyuno.csproj
   -->
   <PropertyGroup>
-    <JyunoVersion>2.0.0-preview.6</JyunoVersion>
+    <JyunoVersion>2.0.0-preview.8</JyunoVersion>
     <JyunoSource></JyunoSource>
     <!-- 상대 경로는 이 파일(저장소 최상위) 기준 -->
     <JyunoSourcePath Condition="'$(JyunoSource)' != ''">$([System.IO.Path]::GetFullPath($([System.IO.Path]::Combine('$(MSBuildThisFileDirectory)', '$(JyunoSource)'))))</JyunoSourcePath>
