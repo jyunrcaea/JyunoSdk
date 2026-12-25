@@ -168,26 +168,8 @@ public sealed class JyunoDocument
         return found;
     }
 
-    /// <summary>위치를 감싸는 가장 안쪽의 영역 (함수, 람다, for/catch 블록)</summary>
-    public ScopeInfo? ScopeAt(TextPosition position)
-    {
-        ScopeInfo? found = null;
-        foreach (var scope in Scopes)
-        {
-            bool inside = scope.Range.Start < position && position <= scope.Range.End || scope.Parent is null;
-            if (inside && (found is null || Depth(scope) > Depth(found)))
-                found = scope;
-        }
-        return found;
-    }
-
-    static int Depth(ScopeInfo scope)
-    {
-        int depth = 0;
-        for (var s = scope.Parent ; s is not null ; s = s.Parent)
-            depth++;
-        return depth;
-    }
+    /// <summary>위치를 감싸는 가장 안쪽의 영역 (타입 본문, 함수, 람다, for/catch 블록)</summary>
+    public ScopeInfo? ScopeAt(TextPosition position) => binder.ScopeAt(position);
 
     /// <summary>위치를 감싸는 네임스페이스 (최상위는 빈 문자열)</summary>
     public string NamespaceAt(TextPosition position)
@@ -260,11 +242,122 @@ public sealed class JyunoDocument
         return names;
     }
 
-    /// <summary>기호가 이 문서에서 쓰인 곳 (선언 포함)</summary>
-    public IReadOnlyList<Occurrence> References(ScriptSymbol symbol) => Occurrences.Where(o => o.Symbol == symbol).ToList();
+    /// <summary>기호가 이 문서에서 쓰인 곳 (선언 포함). 메서드와 프로퍼티는 다시 정의한 것과 인터페이스의 것도 (<see cref="ScriptSymbol.Family"/>)</summary>
+    public IReadOnlyList<Occurrence> References(ScriptSymbol symbol) => Occurrences.Where(o => o.Symbol is not null && symbol.Family.Contains(o.Symbol)).ToList();
+
+    /// <summary>이름과 같은 것을 가리키는 곳들 (참조 찾기, 강조, 이름 바꾸기)</summary>
+    public IReadOnlyList<Occurrence> ReferencesTo(Occurrence occurrence)
+    {
+        if (occurrence.Symbol is ScriptSymbol symbol)
+            return References(symbol);
+        if (occurrence.Library is LibraryMember member)
+            return Occurrences.Where(o => o.Library == member).ToList();
+        if (occurrence.Namespace is NamespaceRef ns)
+            return Occurrences.Where(o => o.Namespace?.FullName == ns.FullName).ToList();
+        return new[] { occurrence };
+    }
+
+    /// <summary>이름을 바꿀 수 있는 기호 (이 문서가 선언한 것만). 바꿀 수 없으면 null과 그 까닭</summary>
+    public ScriptSymbol? RenameTarget(Occurrence? occurrence , out string? error)
+    {
+        var symbol = occurrence?.Symbol ?? occurrence?.Namespace?.Script;
+        error = occurrence is { SymbolCandidates.Count: > 0 }
+            ? $"값의 타입을 알 수 없어서 어느 '{occurrence.Name}'인지 정할 수 없습니다. 멤버를 선언한 곳에서 바꾸세요."
+            : "이 문서에서 선언한 이름만 바꿀 수 있습니다.";
+        if (symbol is null || symbol.IsNameless || IsElsewhere(symbol) || occurrence!.Namespace is { Library: not null })
+            return null;
+        if (symbol.Family.FirstOrDefault(IsElsewhere) is ScriptSymbol other)
+        {
+            error = $"'{System.IO.Path.GetFileName(other.File)}'이(가) 선언한 '{other.FullName}'과(와) 이름이 같아야 해서 바꿀 수 없습니다.";
+            return null;
+        }
+        error = null;
+        return symbol;
+    }
+
+    bool IsElsewhere(ScriptSymbol symbol) => symbol.IsImported && symbol.File != Path;
+
+    /// <summary>이름을 바꿀 곳들. 컴파일되던 문서면 바꾼 뒤에도 컴파일되고 같은 것을 가리키는지 확인합니다 (문서는 바꾸지 않음).</summary>
+    public RenameResult Rename(Occurrence occurrence , string name) => Renamer.Rename(this , occurrence , name);
+
+    /// <summary>이 문서와 import한 파일이 선언한 class, struct, interface</summary>
+    public IEnumerable<ScriptSymbol> ScriptTypes => binder.AllTypes;
+
+    TypeGuess? Guess(Expr expr , TextPosition position) => binder.GuessType(expr , ScopeAt(position) , NamespaceAt(position));
 
     /// <summary>값의 멤버 앞에 있는 값의 대략적인 타입 (<c>s.</c>의 s)</summary>
-    public Type? GuessType(Expr expr) => binder.GuessType(expr);
+    public Type? GuessType(Expr expr) => Guess(expr , SourceText.Position(expr.Pos))?.Net;
+
+    /// <summary>값의 타입이 스크립트의 class, struct, interface면 그 타입 (모르면 null)</summary>
+    public ScriptSymbol? GuessScriptType(Expr expr) => Guess(expr , SourceText.Position(expr.Pos))?.ScriptType;
+
+    /// <summary>
+    /// 점 바로 앞에서 끝나는 값의 대략적인 타입 (<c>this.</c>, <c>p.Next.</c>, <c>xs[0].</c>, <c>(Foo 1).</c>). 쓰는 중이라 문법 트리에 없어도 됩니다.
+    /// </summary>
+    /// <param name="dot">점의 위치</param>
+    /// <returns>스크립트의 타입이면 Script, .NET 타입이면 Net. 모르면 둘 다 null</returns>
+    public (Type? Net, ScriptSymbol? Script) GuessTypeBefore(TextPosition dot)
+    {
+        if (ReceiverBefore(dot) is not (int start, int end))
+            return default;
+        string code = Text.Text[start..end];
+        // 'base'만은 식이 아니라서 부모 타입을 바로 봄
+        if (code is "base")
+            return Guess(new BaseExpr() , dot) is { } parent ? (parent.Net, parent.ScriptType) : default;
+        var unit = Parser.Parse(code , Path , new List<Diagnostic>() , Catalog.ScriptTypeNames);
+        return unit.Statements is [ExprStmt only] && Guess(only.Expr , dot) is { } guess ? (guess.Net, guess.ScriptType) : default;
+    }
+
+    // 점 앞의 값의 원문: 이름, 괄호, 인덱스, 문자열을 점으로 이은 것
+    (int Start, int End)? ReceiverBefore(TextPosition dot)
+    {
+        var token = Tokens.Before(dot);
+        if (token is null)
+            return null;
+        int end = token.End;
+        while (true)
+        {
+            if (token.Kind is TokenKind.RParen or TokenKind.RBracket)
+            {
+                var close = token.Kind;
+                var open = close is TokenKind.RParen ? TokenKind.LParen : TokenKind.LBracket;
+                int depth = 0;
+                for ( ; token is not null ; token = Tokens.Previous(token))
+                    if (token.Kind == close)
+                        depth++;
+                    else if (token.Kind == open && --depth is 0)
+                        break;
+                if (token is null)
+                    return null;
+                // xs[0]: 대괄호 앞에 붙은 값까지
+                if (open is TokenKind.LBracket && !token.Token.SpaceBefore && Tokens.Previous(token) is { Kind: TokenKind.Identifier or TokenKind.RBracket or TokenKind.RParen or TokenKind.Keyword } target)
+                {
+                    token = target;
+                    continue;
+                }
+            }
+            else if (token.Kind is not (TokenKind.Identifier or TokenKind.String or TokenKind.Char) && !token.IsKeyword("this") && !token.IsKeyword("base"))
+                return null;
+            if (Tokens.Previous(token) is { Kind: TokenKind.Dot or TokenKind.QuestionDot } link && link.Range.Start.Line == token.Range.Start.Line && !link.Token.SpaceBefore && Tokens.Previous(link) is SyntaxToken before)
+            {
+                token = before;
+                continue;
+            }
+            return (token.Start, end);
+        }
+    }
+
+    /// <summary>기호를 가리키는 이름 (설명에 씀, 위치는 없음)</summary>
+    public Occurrence ReferenceTo(ScriptSymbol symbol) => new(symbol.Name , default) { Symbol = symbol };
+
+    /// <summary>위치에서 값의 멤버로 쓸 수 있는 멤버 (private은 그 타입 안에서만)</summary>
+    public IEnumerable<ScriptSymbol> MembersOf(ScriptSymbol type , TextPosition position)
+    {
+        ScriptSymbol? inside = null;
+        for (var scope = ScopeAt(position) ; scope is not null && inside is null ; scope = scope.Parent)
+            inside = scope.Owner is { IsType: true } owner ? owner : scope.Owner?.ContainingType;
+        return type.AllMembers.Where(m => !m.IsPrivate || m.ContainingType == inside);
+    }
 
     /// <summary>중괄호 블록과 switch의 케이스 목록의 범위 (접기)</summary>
     public IEnumerable<TextRange> Blocks()

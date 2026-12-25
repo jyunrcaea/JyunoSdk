@@ -7,7 +7,7 @@ namespace JyunoSdk.Analysis;
 /// 문법 트리에서 이름을 찾아 선언과 쓰인 곳을 잇습니다 (정의로 이동, 참조, 이름 바꾸기, 자동 완성).
 /// 규칙은 Jyuno 2.0 언어 문서의 "변수 영역"과 "이름을 찾는 순서"를 따릅니다. 타입 검사와 오류는 Jyuno 컴파일러가 합니다.
 /// </summary>
-sealed class Binder
+sealed partial class Binder
 {
     readonly SourceText text;
     readonly SyntaxTokens tokens;
@@ -34,6 +34,8 @@ sealed class Binder
     readonly Dictionary<FuncDecl , ScriptSymbol> functions = new();
     readonly Dictionary<VarDeclStmt , ScriptSymbol> declarations = new();
     readonly Dictionary<EnumDecl , ScriptSymbol> enums = new();
+    // 파일 전체의 영역
+    readonly ScopeInfo top;
 
     public Binder(SourceText text , SyntaxTokens tokens , LibraryCatalog catalog , AnalyzerOptions options , string? file , HashSet<string>? loading = null)
     {
@@ -44,6 +46,8 @@ sealed class Binder
         this.options = options;
         this.file = file;
         this.loading = loading ?? new(StringComparer.Ordinal);
+        top = new ScopeInfo(null , new TextRange(new(0 , 0) , text.Position(text.Length)) , null , false) { IsBody = true };
+        Scopes.Add(top);
         if (file is not null)
             this.loading.Add(file);
     }
@@ -55,26 +59,29 @@ sealed class Binder
     public void Bind(CompilationUnit unit)
     {
         Declare(unit);
-        var top = new ScopeInfo(null , new TextRange(new(0 , 0) , text.Position(text.Length)) , null , false) { IsBody = true };
-        Scopes.Add(top);
         ResolveStatements(unit.Statements , top , "" , topLevel: true);
+        ResolveValueMembers();
+        // 타입을 지금 모두 정해 둠 (분석이 끝난 뒤에는 바뀌지 않음)
+        foreach (var symbol in Symbols.Concat(members.Values.SelectMany(m => m.Values)).Concat(globals.Values).Concat(AllTypes.SelectMany(t => t.AllMembers)).ToList())
+            _ = symbol.Guess;
         foreach (var occurrence in Occurrences)
             occurrence.Symbol?.Occurrences.Add(occurrence);
     }
 
-    // ---------- 1. 선언 (함수, 네임스페이스, 상수, 전역 변수, import) ----------
+    // ---------- 1. 선언 (함수, 타입, 네임스페이스, 상수, 전역 변수, import) ----------
 
     public void Declare(CompilationUnit unit)
     {
         List<(NameExpr Name, AssignStmt Statement)> assigned = new();
         DeclareStatements(unit.Statements , "" , assigned , true , new HashSet<string>());
+        CompleteTypes();
         // 전역 변수: 최상위에서 처음 대입한 이름 중 함수, 네임스페이스, 라이브러리 이름이 아닌 것
         foreach (var (name, statement) in assigned)
         {
             if (globals.ContainsKey(name.Name) || LookupNamespaces(name.Name) is not null)
                 continue;
             var symbol = Add(new ScriptSymbol(name.Name , ScriptSymbolKind.Global) {
-                NameRange = NameRange(name) , File = imported , GuessedType = GuessType(statement.Value) ,
+                NameRange = NameRange(name) , File = imported , GuessSource = () => ValueTypeAt(null , statement.Value , name.Pos , "") ,
             });
             globals[name.Name] = symbol;
         }
@@ -92,15 +99,16 @@ sealed class Binder
         {
             case FuncDecl decl:
             {
-                var symbol = Add(new ScriptSymbol(decl.Name , ScriptSymbolKind.Function) {
-                    Namespace = ns , NameRange = FunctionNameRange(decl) , File = imported , Function = decl ,
-                    DeclaredType = decl.ReturnType , Auto = decl.ReturnType is null , Constexpr = decl.Constexpr ,
-                    GuessedType = TypeOf(decl.ReturnType) ,
-                });
-                functions[decl] = symbol;
-                members[ns].TryAdd(decl.Name , symbol);
+                var symbol = Add(FunctionSymbol(decl , ScriptSymbolKind.Function , ns));
+                symbol.DeclaringScope = top;
+                symbol.DeclaringNamespace = ns;
+                if (!symbol.IsNameless)
+                    members[ns].TryAdd(decl.Name , symbol);
                 break;
             }
+            case TypeDecl decl:
+                DeclareType(decl , ns);
+                break;
             case NamespaceDecl decl:
             {
                 string full = ns;
@@ -133,7 +141,7 @@ sealed class Binder
             {
                 var symbol = Add(new ScriptSymbol(decl.Name , decl.Const ? ScriptSymbolKind.Constant : ScriptSymbolKind.Global) {
                     Namespace = decl.Const ? ns : "" , NameRange = DeclarationNameRange(decl) , File = imported ,
-                    DeclaredType = decl.Type , Auto = decl.Auto , Constexpr = decl.Constexpr , GuessedType = TypeOf(decl.Type) ?? GuessType(decl.Init) ,
+                    DeclaredType = decl.Type , Auto = decl.Auto , Constexpr = decl.Constexpr , GuessSource = () => ValueTypeAt(decl.Type , decl.Init , decl.Pos , ns) ,
                     ValueText = decl.Const && decl.Init is not null ? ValueSource(decl.Pos) : null ,
                 });
                 declarations[decl] = symbol;
@@ -188,6 +196,19 @@ sealed class Binder
         }
     }
 
+    ScriptSymbol FunctionSymbol(FuncDecl decl , ScriptSymbolKind kind , string ns)
+    {
+        ScriptSymbol symbol = null!;
+        symbol = new ScriptSymbol(decl.Name , kind) {
+            Namespace = ns , NameRange = decl.Operator is null ? FunctionNameRange(decl) : OperatorNameRange(decl) , File = imported , Function = decl ,
+            DeclaredType = decl.ReturnType , Auto = decl.ReturnType is null , Constexpr = decl.Constexpr , Source = this ,
+            GuessSource = () => ReturnType(symbol) ,
+        };
+        symbol.TypeParameters = DeclareTypeParameters(decl.TypeParams , symbol);
+        functions[decl] = symbol;
+        return symbol;
+    }
+
     // enum은 멤버가 모두 상수인 네임스페이스처럼 찾음
     void DeclareEnum(EnumDecl decl , string ns)
     {
@@ -208,15 +229,15 @@ sealed class Binder
         List<ScriptSymbol> list = new();
         // 값을 적지 않은 멤버: 앞의 값(정수 상수일 때만 앎) + 1
         long? next = 0;
-        Type? type = TypeOf(decl.Base);
         foreach (var member in decl.Members)
         {
             var (range, value) = EnumMemberParts(member);
             if (member.Value is null)
                 value = next?.ToString();
+            var previous = list.LastOrDefault();
             var added = Add(new ScriptSymbol(member.Name , ScriptSymbolKind.EnumMember) {
                 Namespace = full , NameRange = range , File = imported , DeclaredType = member.Type , ValueText = value ,
-                GuessedType = type ?? TypeOf(member.Type) ?? (member.Value is null ? list.LastOrDefault()?.GuessedType ?? typeof(long) : GuessType(member.Value)) ,
+                GuessSource = () => TypeOf(decl.Base ?? member.Type , top , ns) ?? (member.Value is null ? previous is null ? new TypeGuess(typeof(long)) : previous.Guess : GuessType(member.Value , top , full)) ,
             });
             members[full].TryAdd(member.Name , added);
             list.Add(added);
@@ -225,7 +246,7 @@ sealed class Binder
         symbol.EnumMembers = list;
     }
 
-    // 경로가 문자열 상수인 import: 그 파일의 함수, 네임스페이스, 전역 변수를 가져옴 (다른 파일의 선언만 읽음)
+    // 경로가 문자열 상수인 import: 그 파일의 함수, 타입, 네임스페이스, 전역 변수를 가져옴 (다른 파일의 선언만 읽음)
     void LoadImport(ImportStmt statement)
     {
         if (statement.Path is not LiteralExpr { Kind: LiteralKind.String } literal)
@@ -269,7 +290,7 @@ sealed class Binder
 
     ScriptSymbol Add(ScriptSymbol symbol)
     {
-        if (symbol.Kind is not (ScriptSymbolKind.Parameter or ScriptSymbolKind.ForVariable or ScriptSymbolKind.CatchVariable) && symbol.NameRange is TextRange range)
+        if (symbol.Kind is not (ScriptSymbolKind.Parameter or ScriptSymbolKind.ForVariable or ScriptSymbolKind.CatchVariable or ScriptSymbolKind.TypeParameter) && symbol.NameRange is TextRange range)
             symbol.Documentation = DocumentationBefore(range.Start.Line);
         Symbols.Add(symbol);
         return symbol;
@@ -318,7 +339,7 @@ sealed class Binder
         public bool Found => Symbol is not null || Library is not null || Namespace is not null;
     }
 
-    /// <summary>이름을 찾는 순서: 지역 변수 → 지금 네임스페이스 → 바깥 네임스페이스 → 파일의 전역 이름 → 전역 네임스페이스 → using</summary>
+    /// <summary>이름을 찾는 순서: 지역 변수 → (타입 본문 안) 그 타입의 멤버 → 지금 네임스페이스 → 바깥 네임스페이스 → 파일의 전역 이름 → 전역 네임스페이스 → using</summary>
     public Target? Lookup(string name , ScopeInfo? scope , string ns , bool global)
     {
         if (!global)
@@ -414,14 +435,28 @@ sealed class Binder
             {
                 if (!functions.TryGetValue(decl , out var function))
                     break;
-                Record(function.Name , function.NameRange , new Target(function , null , null) , declaration: true);
-                ResolveType(decl.ReturnType , scope , ns);
-                var body = NewScope(scope , decl.Body , function , lambda: false , body: true);
-                DeclareParameters(decl.Params , body , ns , function , lambda: false);
-                CollectLocals(decl.Body.Statements , body , ns , new HashSet<string>());
+                if (!function.IsNameless)
+                    Record(function.Name , function.NameRange , new Target(function , null , null) , declaration: true);
+                var body = FunctionScope(function);
+                ResolveTypeParameters(decl.TypeParams , function , body , ns);
+                ResolveType(decl.ReturnType , body , ns);
+                RecordParameters(decl.Params , body , ns);
                 ResolveBlock(decl.Body , body , ns , false);
                 break;
             }
+            case TypeDecl decl:
+                ResolveTypeDeclaration(decl);
+                break;
+            case PropertyDecl decl:
+                ResolveProperty(decl);
+                break;
+            case BaseStmt s:
+                ResolveBase(s , scope , ns);
+                break;
+            case ImplementsStmt s:
+                foreach (var written in s.Types)
+                    ResolveType(written , scope , ns);
+                break;
             case NamespaceDecl decl:
             {
                 string full = ns;
@@ -472,6 +507,8 @@ sealed class Binder
                 ResolveType(decl.Type , scope , ns);
                 if (decl.Init is not null)
                     Resolve(decl.Init , scope , ns);
+                if (decl.Init is LambdaExpr lambda && decl.Type is not null)
+                    lambda_targets.TryAdd(lambda , () => TypeOf(decl.Type , scope , ns));
                 ScriptSymbol? symbol = declarations.GetValueOrDefault(decl);
                 if (symbol is null)
                 {
@@ -488,6 +525,8 @@ sealed class Binder
             case AssignStmt s:
                 Resolve(s.Value , scope , ns);
                 Resolve(s.Target , scope , ns , write: true);
+                if (s.Value is LambdaExpr assigned)
+                    lambda_targets.TryAdd(assigned , () => GuessType(s.Target , scope , ns));
                 break;
             case ExprStmt s:
                 Resolve(s.Expr , scope , ns);
@@ -527,7 +566,7 @@ sealed class Binder
                 var block = NewScope(scope , s.Body , scope.Owner , scope.IsLambda , body: false);
                 var range = ForVariableRange(s);
                 var variable = Add(new ScriptSymbol(s.Variable , ScriptSymbolKind.ForVariable) {
-                    NameRange = range , File = imported , Owner = scope.Owner , InLambda = scope.IsLambda , GuessedType = ElementType(GuessType(s.Source)) ,
+                    NameRange = range , File = imported , Owner = scope.Owner , InLambda = scope.IsLambda , GuessSource = () => GuessType(s.Source , scope , ns)?.Element ,
                 });
                 block.Names[s.Variable] = variable;
                 Record(s.Variable , range , new Target(variable , null , null) , declaration: true , write: true);
@@ -544,7 +583,7 @@ sealed class Binder
                     {
                         var range = CatchVariableRange(s);
                         var variable = Add(new ScriptSymbol(s.CatchVariable , ScriptSymbolKind.CatchVariable) {
-                            NameRange = range , File = imported , Owner = scope.Owner , InLambda = scope.IsLambda , GuessedType = typeof(JyunoError) ,
+                            NameRange = range , File = imported , Owner = scope.Owner , InLambda = scope.IsLambda , GuessSource = () => new TypeGuess(typeof(JyunoError)) ,
                         });
                         block.Names[s.CatchVariable] = variable;
                         Record(s.CatchVariable , range , new Target(variable , null , null) , declaration: true , write: true);
@@ -580,18 +619,27 @@ sealed class Binder
         return s;
     }
 
-    void DeclareParameters(IReadOnlyList<Param> parameters , ScopeInfo body , string ns , ScriptSymbol? owner , bool lambda)
+    // expected: 타입을 적지 않은 매개변수의 타입 (람다를 받는 자리, set의 값)
+    void DeclareParameters(IReadOnlyList<Param> parameters , ScopeInfo body , string ns , ScriptSymbol? owner , bool lambda , Func<int , TypeGuess?>? expected)
     {
         for (int i = 0 ; i < parameters.Count ; i++)
         {
             var p = parameters[i];
-            var range = ParameterRange(p);
-            ResolveType(p.Type , body , ns);
-            var symbol = Add(new ScriptSymbol(p.Name , ScriptSymbolKind.Parameter) {
-                NameRange = range , File = imported , DeclaredType = p.Type , Constexpr = p.Constexpr , Owner = owner , InLambda = lambda , ParameterIndex = i , GuessedType = TypeOf(p.Type) ,
+            int index = i;
+            body.Names[p.Name] = Add(new ScriptSymbol(p.Name , ScriptSymbolKind.Parameter) {
+                NameRange = ParameterRange(p) , File = imported , DeclaredType = p.Type , Constexpr = p.Constexpr , Owner = owner , InLambda = lambda , ParameterIndex = i ,
+                GuessSource = () => p.Type is not null ? TypeOf(p.Type , body , ns) : expected?.Invoke(index) ,
             });
-            body.Names.TryAdd(p.Name , symbol);
-            Record(p.Name , range , new Target(symbol , null , null) , declaration: true);
+        }
+    }
+
+    void RecordParameters(IReadOnlyList<Param> parameters , ScopeInfo body , string ns)
+    {
+        foreach (var p in parameters)
+        {
+            ResolveType(p.Type , body , ns);
+            if (body.Names.TryGetValue(p.Name , out var symbol))
+                Record(p.Name , ParameterRange(p) , new Target(symbol , null , null) , declaration: true);
         }
     }
 
@@ -602,12 +650,13 @@ sealed class Binder
         {
             switch (statement)
             {
-                case VarDeclStmt decl:
+                // 생성자 본문의 선언은 필드
+                case VarDeclStmt decl when !declarations.ContainsKey(decl):
                     if (!body.Names.ContainsKey(decl.Name))
                     {
                         var local = Add(new ScriptSymbol(decl.Name , decl.Const ? ScriptSymbolKind.Constant : ScriptSymbolKind.Local) {
                             NameRange = DeclarationNameRange(decl) , File = imported , DeclaredType = decl.Type , Auto = decl.Auto , Constexpr = decl.Constexpr ,
-                            Owner = body.Owner , InLambda = body.IsLambda , GuessedType = TypeOf(decl.Type) ?? GuessType(decl.Init) ,
+                            Owner = body.Owner , InLambda = body.IsLambda , GuessSource = () => ValueTypeAt(decl.Type , decl.Init , decl.Pos , ns) ,
                             ValueText = decl.Const && decl.Init is not null ? ValueSource(decl.Pos) : null ,
                         });
                         body.Names[decl.Name] = local;
@@ -617,45 +666,13 @@ sealed class Binder
                     if (!blockNames.Contains(name.Name) && !body.Names.ContainsKey(name.Name) && Lookup(name.Name , body , ns , false) is null)
                     {
                         body.Names[name.Name] = Add(new ScriptSymbol(name.Name , ScriptSymbolKind.Local) {
-                            NameRange = NameRange(name) , File = imported , Owner = body.Owner , InLambda = body.IsLambda , GuessedType = GuessType(assign.Value) ,
+                            NameRange = NameRange(name) , File = imported , Owner = body.Owner , InLambda = body.IsLambda , GuessSource = () => ValueTypeAt(null , assign.Value , name.Pos , ns) ,
                         });
                     }
                     break;
-                case ExprStmt { Expr: SwitchExpr s }:
-                    CollectLocals(s.Cases.Where(k => k.Body is not null).Select(k => k.Body!).ToList() , body , ns , blockNames);
-                    break;
-                case IfStmt s:
-                    CollectLocals(s.Then.Statements , body , ns , blockNames);
-                    if (s.Else is not null)
-                        CollectLocals(new[] { s.Else } , body , ns , blockNames);
-                    break;
-                case BlockStmt s:
-                    CollectLocals(s.Statements , body , ns , blockNames);
-                    break;
-                case WhileStmt s:
-                    CollectLocals(s.Body.Statements , body , ns , blockNames);
-                    break;
-                case RepeatStmt s:
-                    CollectLocals(s.Body.Statements , body , ns , blockNames);
-                    break;
-                case TtlStmt s:
-                    CollectLocals(s.Body.Statements , body , ns , blockNames);
-                    break;
-                case YieldStmt s:
-                    CollectLocals(s.Body.Statements , body , ns , blockNames);
-                    break;
-                case LockStmt s:
-                    CollectLocals(s.Body.Statements , body , ns , blockNames);
-                    break;
-                case ForStmt s:
-                    CollectLocals(s.Body.Statements , body , ns , new HashSet<string>(blockNames) { s.Variable });
-                    break;
-                case TryStmt s:
-                    CollectLocals(s.Body.Statements , body , ns , blockNames);
-                    if (s.Catch is not null)
-                        CollectLocals(s.Catch.Statements , body , ns , s.CatchVariable is null ? blockNames : new HashSet<string>(blockNames) { s.CatchVariable });
-                    if (s.Finally is not null)
-                        CollectLocals(s.Finally.Statements , body , ns , blockNames);
+                default:
+                    foreach (var (inner, variable) in InnerStatements(statement))
+                        CollectLocals(inner , body , ns , variable is null ? blockNames : new HashSet<string>(blockNames) { variable });
                     break;
             }
         }
@@ -671,26 +688,22 @@ sealed class Binder
                 var range = NameRange(name);
                 bool declaration = target?.Symbol?.NameRange is TextRange declared && declared == range && !target.Value.Symbol.IsImported;
                 Record(name.Name , range , target , declaration: declaration , write: write);
+                ResolveTypeArguments(name , scope , ns);
                 return target;
             }
             case MemberExpr member:
             {
                 var owner = Resolve(member.Target , scope , ns);
                 var range = MemberNameRange(member);
+                ResolveTypeArguments(member , scope , ns);
                 if (owner?.Namespace is NamespaceRef space)
                 {
                     var target = InNamespace(space.FullName , member.Name);
                     Record(member.Name , range , target , write: write);
                     return target;
                 }
-                var type = GuessType(member.Target);
                 if (range is TextRange r)
-                {
-                    Occurrences.Add(new Occurrence(member.Name , r) {
-                        IsValueMember = true , IsWrite = write ,
-                        Candidates = catalog.ExtensionFunctions(type).Where(f => f.Name == member.Name).ToList() ,
-                    });
-                }
+                    value_members.Add((member, r, scope, ns, write));
                 return null;
             }
             case IndexExpr index:
@@ -700,6 +713,7 @@ sealed class Binder
                 return null;
             case CallExpr call:
                 var callee = Resolve(call.Callee , scope , ns);
+                ExpectLambdas(call.Args , i => CallArgumentType(call , i , scope , ns));
                 foreach (var arg in call.Args)
                     Resolve(arg , scope , ns);
                 return callee is { Namespace: null } ? callee : null;
@@ -766,9 +780,8 @@ sealed class Binder
                 return null;
             case LambdaExpr lambda:
             {
-                var body = NewScope(scope , lambda.Body , scope.Owner , lambda: true , body: true);
-                DeclareParameters(lambda.Params , body , ns , scope.Owner , lambda: true);
-                CollectLocals(lambda.Body.Statements , body , ns , new HashSet<string>());
+                var body = LambdaScope(lambda , scope , ns);
+                RecordParameters(lambda.Params , body , ns);
                 ResolveBlock(lambda.Body , body , ns , false);
                 return null;
             }
@@ -777,7 +790,7 @@ sealed class Binder
         }
     }
 
-    // 타입 표기에 쓴 enum의 이름 (Num x, Game.Op[] ops, List<Num>). 다른 타입은 기록하지 않음
+    // 타입 표기에 쓴 스크립트의 타입, 타입 매개변수, enum의 이름 (Num x, Game.Op[] ops, List<T>). 라이브러리의 타입은 기록하지 않음
     void ResolveType(TypeSyntax? type , ScopeInfo scope , string ns)
     {
         if (type is null)
@@ -798,12 +811,12 @@ sealed class Binder
             }
             if (token.Kind is not TokenKind.Identifier || token.Token.Text != name)
                 return;
-            found = parts.Count is 0 ? Lookup(name , null , ns , false) : InNamespace(found!.Value.Namespace!.FullName , name);
-            if (found?.Namespace is null)
+            found = parts.Count is 0 ? LookupTypeName(name , scope , ns) : found?.Namespace is NamespaceRef space ? InNamespace(space.FullName , name) : null;
+            if (found is null)
                 return;
             parts.Add((name, token.Range, found));
         }
-        if (found?.Namespace is not { IsEnum: true })
+        if (!(found?.Namespace is { IsEnum: true } || found?.Symbol is { } symbol && (symbol.IsType || symbol.Kind is ScriptSymbolKind.TypeParameter)))
             return;
         foreach (var (name, range, target) in parts)
             Record(name , range , target);
@@ -820,111 +833,6 @@ sealed class Binder
             IsDeclaration = declaration ,
             IsWrite = write || declaration && target?.Symbol?.Kind is ScriptSymbolKind.Parameter or ScriptSymbolKind.ForVariable or ScriptSymbolKind.CatchVariable ,
         });
-    }
-
-    // ---------- 타입 짐작 (멤버 자동 완성용) ----------
-
-    public Type? GuessType(Expr? expr) => expr switch {
-        LiteralExpr { Kind: LiteralKind.String } => typeof(string),
-        LiteralExpr { Kind: LiteralKind.Char } => typeof(char),
-        LiteralExpr { Kind: LiteralKind.Bool } => typeof(bool),
-        LiteralExpr { Kind: LiteralKind.Integer } => typeof(long),
-        LiteralExpr { Kind: LiteralKind.Real } => typeof(double),
-        // 2.0-preview.5부터 [1, 2]는 배열 (List<long> xs = [1, 2]처럼 타입을 적으면 리스트)
-        ListExpr => typeof(Array),
-        LambdaExpr => typeof(Delegate),
-        CastExpr cast => TypeOf(cast.Type),
-        BinaryExpr { Op: BinaryOp.Add } add when GuessType(add.Left) == typeof(string) || GuessType(add.Right) == typeof(string) => typeof(string),
-        BinaryExpr { Op: BinaryOp.Lt or BinaryOp.Gt or BinaryOp.Le or BinaryOp.Ge or BinaryOp.Eq or BinaryOp.Ne or BinaryOp.AndAlso or BinaryOp.OrElse } => typeof(bool),
-        CallExpr call => CallType(call.Callee),
-        NameExpr or MemberExpr => CallType(expr),
-        // 케이스의 값이 모두 같은 타입일 때만
-        SwitchExpr s => s.Cases.Select(k => k.Body).OfType<ExprStmt>().Select(e => GuessType(e.Expr)).Distinct().ToList() is [Type only] ? only : null,
-        _ => null
-    };
-
-    Type? CallType(Expr callee)
-    {
-        switch (callee)
-        {
-            case NameExpr name:
-            {
-                // 아직 이름 찾기 전일 수 있으므로 지역 변수는 보지 않음
-                var target = Lookup(name.Name , null , "" , name.Global);
-                return TargetType(target);
-            }
-            case MemberExpr member:
-            {
-                if (NamespaceOf(member.Target) is string ns)
-                    return TargetType(InNamespace(ns , member.Name));
-                var functions = catalog.ExtensionFunctions(GuessType(member.Target)).Where(f => f.Name == member.Name).ToList();
-                var returns = functions.SelectMany(f => f.Overloads).Select(o => o.Method?.ReturnType).Select(Normalize).Distinct().ToList();
-                if (returns.Count == 1)
-                    return returns[0];
-                if (functions.Count == 0 && LibraryCatalog.ValueMembers(GuessType(member.Target)).FirstOrDefault(m => m.Name == member.Name) is { Name: not null } value)
-                    return value.Type switch { "int" => typeof(int) , "string" => typeof(string) , "bool" => typeof(bool) , _ => null };
-                return null;
-            }
-            default:
-                return null;
-        }
-    }
-
-    // 점으로 이은 이름이 네임스페이스라면 그 전체 이름
-    string? NamespaceOf(Expr expr)
-    {
-        switch (expr)
-        {
-            case NameExpr name:
-                return Lookup(name.Name , null , "" , name.Global)?.Namespace?.FullName;
-            case MemberExpr member when NamespaceOf(member.Target) is string ns:
-                return InNamespace(ns , member.Name)?.Namespace?.FullName;
-            default:
-                return null;
-        }
-    }
-
-    static Type? TargetType(Target? target)
-    {
-        if (target?.Symbol is ScriptSymbol symbol)
-            return symbol.GuessedType;
-        if (target?.Library is LibraryMember member)
-        {
-            var returns = member.Overloads.Select(o => o.Method?.ReturnType).Select(Normalize).Distinct().ToList();
-            return returns.Count == 1 ? returns[0] : null;
-        }
-        return null;
-    }
-
-    static Type? Normalize(Type? type)
-    {
-        if (type is null || type == typeof(void) || type.IsGenericParameter)
-            return null;
-        if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>))
-            return typeof(List<>);
-        if (type.IsArray)
-            return typeof(Array);
-        return type;
-    }
-
-    static Type? ElementType(Type? collection) => collection == typeof(string) ? typeof(char) : null;
-
-    public static Type? TypeOf(TypeSyntax? type)
-    {
-        if (type is null)
-            return null;
-        if (type.ArrayRank > 0)
-            return typeof(Array);
-        Type? core = type.Name switch {
-            "List" => typeof(List<>),
-            "Func" or "Action" => typeof(Delegate),
-            "Error" => typeof(JyunoError),
-            "Thread" => typeof(Jyuno.Execution.JyunoThread),
-            _ => Keywords.TypeNames.GetValueOrDefault(type.Name) ?? Keywords.LibraryTypes.GetValueOrDefault(type.Name)
-        };
-        if (core is { IsValueType: true } && type.Nullable)
-            return typeof(Nullable<>).MakeGenericType(core);
-        return core;
     }
 
     // ---------- 이름의 범위 ----------
@@ -999,7 +907,7 @@ sealed class Binder
 
     TextRange? FunctionNameRange(FuncDecl decl) => FindName(decl.Pos , decl.Name , next => next?.Kind is TokenKind.Comma or TokenKind.LBrace or TokenKind.Less || next is null);
 
-    TextRange? ParameterRange(Param p) => FindName(p.Pos , p.Name , next => next?.Kind is TokenKind.Comma or TokenKind.LBrace or TokenKind.Arrow || next is null);
+    TextRange? ParameterRange(Param p) => FindName(p.Pos , p.Name , next => next?.Kind is TokenKind.Comma or TokenKind.LBrace or TokenKind.Arrow or TokenKind.RBrace || next is null);
 
     TextRange? DeclarationNameRange(VarDeclStmt decl) => FindName(decl.Pos , decl.Name , next => next is null || next.Kind is TokenKind.Assign or TokenKind.NewLine or TokenKind.RBrace || next.Range.Start.Line > text.Position(text.Offset(decl.Pos)).Line);
 

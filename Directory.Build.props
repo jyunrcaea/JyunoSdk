@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <!-- SDK와 Jyuno의 버전(아래 JyunoVersion)은 함께 올림 (README의 릴리즈 체크리스트) -->
-    <Version>2.0.0-preview.8</Version>
+    <Version>2.0.0-preview.9</Version>
     <Authors>jyunrcaea</Authors>
     <Company>jyunrcaea</Company>
     <Product>JyunoSdk</Product>

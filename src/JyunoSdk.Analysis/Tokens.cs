@@ -53,6 +53,9 @@ public sealed class SyntaxTokens
     /// <summary>Jyuno 위치에서 시작하는 토큰</summary>
     public SyntaxToken? At(SourcePos position) => by_position.GetValueOrDefault((position.Line, position.Column));
 
+    /// <summary>위치에서 시작하는 토큰</summary>
+    public SyntaxToken? At(TextPosition position) => by_position.GetValueOrDefault((position.Line + 1, position.Character + 1));
+
     public SyntaxToken? Next(SyntaxToken token) => token.Index + 1 < All.Count ? All[token.Index + 1] : null;
     public SyntaxToken? Previous(SyntaxToken token) => token.Index > 0 ? All[token.Index - 1] : null;
 
