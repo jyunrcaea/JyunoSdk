@@ -186,12 +186,14 @@ MyApp.Game.Run(runtime);      // RootNamespace와 파일 이름 (game.uno → Ga
 
 ### 제공하는 기능
 - **진단**: Jyuno 컴파일러가 내는 문법, 이름, 타입 오류. `import`한 파일에 있는 오류는 `import` 줄에 알려줍니다.
-- **자동 완성**: 지금 위치에서 보이는 지역 변수, 파라미터, 함수, 네임스페이스, `enum`, 키워드와 스니펫. `Console.` 뒤에는 네임스페이스 멤버, `Num.` 뒤에는 enum의 멤버, `s.` 뒤에는 값의 타입에 맞는 멤버(`Length`, `Trim` 등), `:` 뒤에는 함수 값으로 쓸 함수
-- **hover**: 라이브러리 함수의 시그니처와 설명, 사용자 함수의 선언(`constexpr` 매개변수 표시), enum과 멤버의 값, 변수의 종류와 타입, 키워드 설명
-- **시그니처 도움말**: 라이브러리 함수와 사용자 함수의 인자 (오버로드 포함)
+- **자동 완성**: 지금 위치에서 보이는 지역 변수, 파라미터, 함수, 타입, 네임스페이스, `enum`, 키워드와 스니펫 (`class`와 `struct` 본문 안에서는 부모 것까지의 멤버도). `Console.` 뒤에는 네임스페이스 멤버, `Num.` 뒤에는 enum의 멤버, `s.`이나 `this.`, `pets[0].` 뒤에는 값의 타입에 맞는 멤버(`Length`, `Trim`, 스크립트 타입의 필드와 메서드), `:` 뒤에는 함수 값으로 쓸 함수
+- **hover**: 라이브러리 함수의 시그니처와 설명, 사용자 함수의 선언(`constexpr` 매개변수 표시), 타입의 부모와 멤버, enum과 멤버의 값, 변수의 종류와 타입, 키워드 설명
+- **시그니처 도움말**: 라이브러리 함수, 사용자 함수, 메서드, 생성자의 인자 (오버로드 포함)
 - **정의로 이동, 참조 찾기, 같은 이름 강조, 이름 바꾸기**: 지역 변수, 파라미터, `for`와 `catch` 변수, 람다, 네임스페이스와 `using` 규칙을 따름. enum은 타입으로 쓴 곳(`Num n`)도 찾음. `import`한 파일의 정의로도 이동합니다.
-- **문서 심볼**(네임스페이스와 enum별), **접기**(블록, switch의 케이스 목록, 주석, import), **포맷팅**(들여쓰기 정리)
-- **의미 토큰**(semantic highlighting): `namespace`, `function`, `variable`, `parameter`, `keyword`, `type`, `string`, `number`, `comment`, `operator`, `property`, `method`, `enum`, `enumMember` / 수식자 `declaration`, `readonly`, `defaultLibrary`
+  - `class`, `struct`, `interface`: 타입 이름과 타입 매개변수, 본문 안의 필드, 프로퍼티, 메서드, 생성자의 매개변수, 점 뒤의 멤버(`p.Name`, `this.Name`, `base.Play`, 상속한 멤버). 값의 타입은 선언, 생성자, 반환 타입, 리스트의 원소, 람다를 받는 함수, 제네릭의 타입 인자에서 알아냄
+  - 다시 정의한 메서드와 인터페이스의 메서드는 이름을 함께 바꿉니다. 컴파일되는 문서면 바꾼 결과를 컴파일러로 확인해서, 오류가 생기거나 이름이 다른 것을 가리키게 되면 바꾸지 않고 까닭을 알려줍니다.
+- **문서 심볼**(네임스페이스, 타입, enum별), **접기**(블록, switch의 케이스 목록, 주석, import), **포맷팅**(들여쓰기 정리)
+- **의미 토큰**(semantic highlighting): `namespace`, `function`, `variable`, `parameter`, `keyword`, `type`, `string`, `number`, `comment`, `operator`, `property`, `method`, `enum`, `enumMember`, `class`, `struct`, `interface`, `typeParameter` / 수식자 `declaration`, `readonly`, `defaultLibrary`
 - **빠른 수정**: 정의되지 않은 이름이 다른 네임스페이스에 있으면 `using` 추가
 
 ### 설정

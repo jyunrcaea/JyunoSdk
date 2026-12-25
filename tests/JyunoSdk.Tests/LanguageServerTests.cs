@@ -291,6 +291,90 @@ public class LanguageServerTests
     }
 
     [Fact]
+    public void SupportsClassesAndStructs()
+    {
+        const string code = """
+            using Jyuno
+            class Animal { string name =>
+                private id = 1
+                string Name = name
+                void Say { int times, string text => Console.WriteLine Name + text + times + id }
+            }
+            /// 개
+            class Dog { string name, int age =>
+                base = Animal name
+                int Age, get { age2 }, set { v => age2 = v }
+                age2 = age
+                void Bark {
+                    Say 1 //
+                    this.
+                }
+                void Sit { base. }
+                Dog operator+ { Dog a, Dog b => Dog a.Name b.Age }
+            }
+            d = Dog "a" 1
+            d.Say 1 //
+            e = Dog "b" //
+            if true { d.Name. }
+            if true { d. }
+            if true { (Dog "c" 1). }
+            if true { unknown. }
+            """;
+        var self = At("textDocument/completion" , 13 , 13);
+        var parent = At("textDocument/completion" , 15 , 20);
+        var text = At("textDocument/completion" , 21 , 17);
+        var value = At("textDocument/completion" , 22 , 12);
+        var created = At("textDocument/completion" , 23 , 22);
+        var unknown = At("textDocument/completion" , 24 , 18);
+        var inside = At("textDocument/signatureHelp" , 12 , 14);
+        var method = At("textDocument/signatureHelp" , 19 , 8);
+        var constructor = At("textDocument/signatureHelp" , 20 , 12);
+        var definition = At("textDocument/definition" , 16 , 43);
+        var hover = At("textDocument/hover" , 18 , 5);
+        var rename = At("textDocument/rename" , 4 , 62 , new JsonObject { ["newName"] = "Title" });
+        var operator_rename = At("textDocument/prepareRename" , 16 , 10);
+        var document = new JsonObject { ["textDocument"] = new JsonObject { ["uri"] = Uri } };
+        var symbols = Request("textDocument/documentSymbol" , document.DeepClone());
+        var tokens = Request("textDocument/semanticTokens/full" , document.DeepClone());
+        var messages = Exchange(Initialize() , Open(code) , self , parent , text , value , created , unknown , inside , method , constructor , definition , hover , rename , operator_rename , symbols , tokens);
+
+        Assert.Equal(new[] { "Age" , "Bark" , "Name" , "Say" , "Sit" , "age2" } , Labels(ResultOf(messages , self)).Order(StringComparer.Ordinal));
+        Assert.Equal(new[] { "Name" , "Say" } , Labels(ResultOf(messages , parent)).Order(StringComparer.Ordinal));
+        Assert.Contains("Trim" , Labels(ResultOf(messages , text)));
+        Assert.DoesNotContain("Say" , Labels(ResultOf(messages , text)));
+        Assert.Equal(Labels(ResultOf(messages , self)) , Labels(ResultOf(messages , value)));
+        Assert.Equal(Labels(ResultOf(messages , self)) , Labels(ResultOf(messages , created)));
+        Assert.Contains("Bark" , Labels(ResultOf(messages , unknown)));
+        Assert.DoesNotContain("id" , Labels(ResultOf(messages , unknown)));
+
+        foreach (var request in new[] { inside , method })
+        {
+            var help = ResultOf(messages , request)!;
+            Assert.Equal("void Animal.Say, int times, string text" , help["signatures"]![0]!["label"]!.GetValue<string>());
+            Assert.Equal(1 , help["activeParameter"]!.GetValue<int>());
+        }
+        Assert.Equal("Dog, string name, int age" , ResultOf(messages , constructor)!["signatures"]![0]!["label"]!.GetValue<string>());
+        Assert.Equal(3 , ResultOf(messages , definition)!["range"]!["start"]!["line"]!.GetValue<int>());
+        string described = ResultOf(messages , hover)!["contents"]!["value"]!.GetValue<string>();
+        Assert.Contains("class Dog { string name, int age =>\n    base = Animal\n    int Age, get, set\n" , described);
+        Assert.Contains("개" , described);
+        Assert.Equal(new[] { 3 , 4 , 16 } , ResultOf(messages , rename)!["changes"]![Uri]!.AsArray().Select(e => e!["range"]!["start"]!["line"]!.GetValue<int>()).Order());
+        Assert.Null(ResultOf(messages , operator_rename));
+
+        var dog = ResultOf(messages , symbols)!.AsArray().First(s => s!["name"]!.GetValue<string>() == "Dog")!;
+        Assert.Equal(5 , dog["kind"]!.GetValue<int>());
+        Assert.Equal((7 , 17) , (dog["range"]!["start"]!["line"]!.GetValue<int>() , dog["range"]!["end"]!["line"]!.GetValue<int>()));
+        Assert.Equal(new[] { ("Age" , 7) , ("age2" , 8) , ("Bark" , 6) , ("Sit" , 6) , ("operator+" , 25) } , dog["children"]!.AsArray().Select(c => (c!["name"]!.GetValue<string>() , c["kind"]!.GetValue<int>())));
+
+        var data = ResultOf(messages , tokens)!["data"]!.AsArray().Select(d => d!.GetValue<int>()).Chunk(5).ToList();
+        int type(string name) => Array.IndexOf(JyunoLanguageServer.SemanticTokenTypes , name);
+        Assert.Equal(9 , data.Count(d => d[3] == type("class")));
+        Assert.Contains(data , d => d[3] == type("method"));
+        Assert.Contains(data , d => d[3] == type("property"));
+        Assert.Equal(2 , data.Count(d => d[3] == type("keyword") && d[2] == 3));    // get, set
+    }
+
+    [Fact]
     public void QuickFixAddsUsing()
     {
         var action = Request("textDocument/codeAction" , new JsonObject {

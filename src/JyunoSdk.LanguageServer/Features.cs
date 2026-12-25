@@ -8,12 +8,13 @@ namespace JyunoSdk.LanguageServer;
 public sealed partial class JyunoLanguageServer
 {
     // LSP CompletionItemKind
-    const int CompletionMethod = 2, CompletionFunction = 3, CompletionVariable = 6, CompletionModule = 9, CompletionProperty = 10,
-        CompletionEnum = 13, CompletionKeyword = 14, CompletionSnippet = 15, CompletionEnumMember = 20, CompletionConstant = 21, CompletionTypeParameter = 25;
+    const int CompletionMethod = 2, CompletionFunction = 3, CompletionField = 5, CompletionVariable = 6, CompletionClass = 7, CompletionInterface = 8,
+        CompletionModule = 9, CompletionProperty = 10, CompletionStruct = 22, CompletionEnum = 13, CompletionKeyword = 14, CompletionSnippet = 15, CompletionEnumMember = 20, CompletionConstant = 21, CompletionTypeParameter = 25;
     // LSP SymbolKind
-    const int SymbolNamespace = 3, SymbolEnum = 10, SymbolFunction = 12, SymbolVariable = 13, SymbolConstant = 14, SymbolEnumMember = 22;
+    const int SymbolNamespace = 3, SymbolClass = 5, SymbolMethod = 6, SymbolProperty = 7, SymbolField = 8, SymbolEnum = 10, SymbolInterface = 11,
+        SymbolFunction = 12, SymbolVariable = 13, SymbolConstant = 14, SymbolEnumMember = 22, SymbolStruct = 23, SymbolOperator = 25;
 
-    public static readonly string[] SemanticTokenTypes = { "namespace" , "function" , "variable" , "parameter" , "keyword" , "type" , "string" , "number" , "comment" , "operator" , "property" , "method" , "enum" , "enumMember" };
+    public static readonly string[] SemanticTokenTypes = { "namespace" , "function" , "variable" , "parameter" , "keyword" , "type" , "string" , "number" , "comment" , "operator" , "property" , "method" , "enum" , "enumMember" , "class" , "struct" , "interface" , "typeParameter" };
     public static readonly string[] SemanticTokenModifiers = { "declaration" , "readonly" , "defaultLibrary" };
 
     #region 설명
@@ -29,9 +30,9 @@ public sealed partial class JyunoLanguageServer
             return ns.IsEnum ? ns.Script!.ToMarkdown() : DescribeNamespace(ns , document);
         if (occurrence.IsValueMember)
         {
-            if (occurrence.Candidates.Count > 0)
-                return string.Join("\n\n---\n\n" , occurrence.Candidates.Select(c => c.ToMarkdown()))
-                    + (occurrence.Candidates.Count > 1 ? "\n\n*값의 타입에 맞는 함수를 부릅니다.*" : "");
+            var candidates = occurrence.SymbolCandidates.Select(c => c.ToMarkdown()).Concat(occurrence.Candidates.Select(c => c.ToMarkdown())).ToList();
+            if (candidates.Count > 0)
+                return string.Join("\n\n---\n\n" , candidates) + (candidates.Count > 1 ? "\n\n*값의 타입에 맞는 것을 부릅니다.*" : "");
             var value = LibraryCatalog.ValueMembers(null).FirstOrDefault(m => m.Name == occurrence.Name);
             if (value.Name is not null)
                 return $"```jyuno\n{value.Type} {value.Name}\n```\n\n{value.Summary}";
@@ -61,7 +62,7 @@ public sealed partial class JyunoLanguageServer
     static string Detail(Occurrence occurrence)
     {
         if (occurrence.Symbol is ScriptSymbol symbol)
-            return symbol.Declaration;
+            return Detail(symbol);
         if (occurrence.Library is LibraryMember member)
             return Detail(member);
         if (occurrence.Namespace is NamespaceRef ns)
@@ -69,22 +70,37 @@ public sealed partial class JyunoLanguageServer
         return occurrence.Name;
     }
 
+    // 타입은 생성자를 부르는 모양 (선언 전체는 여러 줄)
+    static string Detail(ScriptSymbol symbol) => symbol.Kind switch {
+        ScriptSymbolKind.Class => "class " + symbol.ConstructorText,
+        ScriptSymbolKind.Struct => "struct " + symbol.ConstructorText,
+        ScriptSymbolKind.Interface => "interface " + symbol.ConstructorText,
+        _ => symbol.Declaration
+    };
+
     static string Detail(LibraryMember member) => member.Kind is LibraryMemberKind.Function
         ? member.Overloads[0].Label(member.FullName) + (member.Overloads.Count > 1 ? $" (+{member.Overloads.Count - 1})" : "")
         : $"{member.Type} {member.FullName}";
 
+    static int CompletionKind(ScriptSymbol symbol) => symbol.Kind switch {
+        ScriptSymbolKind.Function => CompletionFunction,
+        ScriptSymbolKind.Namespace => CompletionModule,
+        ScriptSymbolKind.Constant => CompletionConstant,
+        ScriptSymbolKind.EnumMember => CompletionEnumMember,
+        ScriptSymbolKind.Class => CompletionClass,
+        ScriptSymbolKind.Struct => CompletionStruct,
+        ScriptSymbolKind.Interface => CompletionInterface,
+        ScriptSymbolKind.Field => CompletionField,
+        ScriptSymbolKind.Method => CompletionMethod,
+        ScriptSymbolKind.Property => CompletionProperty,
+        ScriptSymbolKind.TypeParameter => CompletionTypeParameter,
+        _ => CompletionVariable
+    };
+
     static int CompletionKind(Occurrence occurrence)
     {
         if (occurrence.Symbol is ScriptSymbol symbol)
-        {
-            return symbol.Kind switch {
-                ScriptSymbolKind.Function => CompletionFunction,
-                ScriptSymbolKind.Namespace => CompletionModule,
-                ScriptSymbolKind.Constant => CompletionConstant,
-                ScriptSymbolKind.EnumMember => CompletionEnumMember,
-                _ => CompletionVariable
-            };
-        }
+            return CompletionKind(symbol);
         if (occurrence.Library is LibraryMember member)
             return member.Kind switch { LibraryMemberKind.Function => CompletionFunction , LibraryMemberKind.Constant => CompletionConstant , _ => CompletionProperty };
         return occurrence.Namespace is NamespaceRef ns ? ns.IsEnum ? CompletionEnum : CompletionModule : CompletionVariable;
@@ -141,15 +157,23 @@ public sealed partial class JyunoLanguageServer
             }
             else
             {
-                Type? type = null;
-                if (chain.Count is 1 && document.ResolveSymbol(chain[0] , position) is ScriptSymbol symbol)
-                    type = symbol.GuessedType;
-                else if (before.TrimEnd('.').EndsWith('"'))
-                    type = typeof(string);
+                // 스크립트의 class, struct, interface면 그 멤버 (라이브러리 함수는 멤버로 부를 수 없음)
+                var (type, script) = document.GuessTypeBefore(new TextPosition(position.Line , start - (before.EndsWith("?.") ? 2 : 1)));
+                void add_member(ScriptSymbol member , string sort) => add(member.Name , CompletionKind(member) , Detail(member) , member.ToMarkdown() , sort);
+                if (script is not null)
+                {
+                    foreach (var member in document.MembersOf(script , position))
+                        add_member(member , "0");
+                    return new JsonObject { ["isIncomplete"] = false , ["items"] = items };
+                }
                 foreach (var value in LibraryCatalog.ValueMembers(type))
                     add(value.Name , CompletionProperty , $"{value.Type} {value.Name}" , value.Summary , "0");
                 foreach (var function in document.Catalog.ExtensionFunctions(type))
                     add(function.Name , CompletionMethod , Detail(function) , function.ToMarkdown() , "1");
+                // 타입을 모르면 스크립트의 타입이 선언한 멤버도 모두
+                if (type is null)
+                    foreach (var member in document.ScriptTypes.SelectMany(t => document.MembersOf(t , position)))
+                        add_member(member , "2");
             }
             return new JsonObject { ["isIncomplete"] = false , ["items"] = items };
         }
@@ -159,7 +183,7 @@ public sealed partial class JyunoLanguageServer
         bool statement_start = before.Trim().Length is 0 || before.TrimEnd().EndsWith('{') || before.TrimEnd().EndsWith(';');
         foreach (var name in document.VisibleNames(position))
         {
-            if (function_value && !(name.Symbol?.Kind is ScriptSymbolKind.Function or ScriptSymbolKind.Namespace || name.Library?.Kind is LibraryMemberKind.Function || name.Namespace is not null))
+            if (function_value && !(name.Symbol?.Kind is ScriptSymbolKind.Function or ScriptSymbolKind.Method or ScriptSymbolKind.Namespace || name.Library?.Kind is LibraryMemberKind.Function || name.Namespace is not null))
                 continue;
             int rank = name.Symbol?.Kind is ScriptSymbolKind.Local or ScriptSymbolKind.Parameter or ScriptSymbolKind.ForVariable or ScriptSymbolKind.CatchVariable ? 0
                 : name.Symbol is not null ? 1 : name.Namespace is not null ? 3 : 2;
@@ -267,7 +291,8 @@ public sealed partial class JyunoLanguageServer
             index++;
         }
         List<string> chain = new();
-        while (index < tokens.Count && tokens[index].Kind is TokenKind.Identifier)
+        // this.Move 1 2, base.Play 3
+        while (index < tokens.Count && (tokens[index].Kind is TokenKind.Identifier || chain.Count is 0 && (tokens[index].IsKeyword("this") || tokens[index].IsKeyword("base"))))
         {
             chain.Add(tokens[index].Token.Text);
             if (index + 1 < tokens.Count && tokens[index + 1].Kind is TokenKind.Dot && !tokens[index + 1].Token.SpaceBefore)
@@ -280,6 +305,21 @@ public sealed partial class JyunoLanguageServer
         }
         if (chain.Count is 0)
             return null;
+        var name = tokens[index - 1];
+        // 타입 인자를 적은 호출: Box<int> 1
+        if (index < tokens.Count && tokens[index].Kind is TokenKind.Less && !tokens[index].Token.SpaceBefore)
+        {
+            int angle = 0;
+            for (int i = index ; i < tokens.Count ; i++)
+            {
+                angle += tokens[i].Kind switch { TokenKind.Less => 1, TokenKind.Greater => -1, TokenKind.GreaterGreater => -2, _ => 0 };
+                if (angle <= 0)
+                {
+                    index = i + 1;
+                    break;
+                }
+            }
+        }
         // 인자 수: 공백 뒤에 오는 값의 시작 (연산자 뒤는 같은 인자)
         int args = 0;
         int nested = 0;
@@ -309,16 +349,18 @@ public sealed partial class JyunoLanguageServer
             target = global ? null : document.Resolve(chain[0] , position);
         else if (document.ResolveNamespace(chain.Take(chain.Count - 1).ToList() , position , global) is NamespaceRef ns)
             target = document.NamespaceMembers(ns.FullName).FirstOrDefault(m => m.Name == chain[^1]);
-        else
+        else if (document.Tokens.Previous(name) is SyntaxToken dot && document.GuessTypeBefore(dot.Range.Start) is var (type, script))
         {
+            // 스크립트 타입의 메서드
+            if (script?.FindMember(chain[^1]) is ScriptSymbol method)
+                target = document.ReferenceTo(method);
             // 값의 멤버 호출 (s.Replace "a" "b"): 첫 매개변수는 그 값
-            Type? type = chain.Count is 2 ? document.ResolveSymbol(chain[0] , position)?.GuessedType : null;
-            var functions = document.Catalog.ExtensionFunctions(type).Where(f => f.Name == chain[^1]).ToList();
+            var functions = script is not null ? new() : document.Catalog.ExtensionFunctions(type).Where(f => f.Name == chain[^1]).ToList();
             foreach (var function in functions)
                 foreach (var overload in function.Overloads)
                     signatures.Add((overload.Label(function.FullName), overload.Parameters.Select(x => x.Label).ToList()));
             documentation = functions.FirstOrDefault()?.Summary;
-            offset = 1;
+            offset = script is null ? 1 : 0;
         }
         if (target?.Library is LibraryMember member && member.Kind is LibraryMemberKind.Function)
         {
@@ -326,9 +368,10 @@ public sealed partial class JyunoLanguageServer
                 signatures.Add((overload.Label(member.FullName), overload.Parameters.Select(x => x.Label).ToList()));
             documentation = member.Summary;
         }
-        else if (target?.Symbol is { Kind: ScriptSymbolKind.Function , Function: FuncDecl decl } function)
+        else if (target?.Symbol is { } function && (function.Kind is ScriptSymbolKind.Function or ScriptSymbolKind.Method || function.IsType && function.Kind is not ScriptSymbolKind.Interface))
         {
-            signatures.Add((function.Declaration, decl.Params.Select(ScriptSymbol.ParameterText).ToList()));
+            signatures.Add((function.IsType ? function.ConstructorText : function.Declaration, function.Parameters.Select(ScriptSymbol.ParameterText).ToList()));
+            documentation = function.Documentation;
         }
         if (signatures.Count is 0)
             return null;
@@ -370,24 +413,19 @@ public sealed partial class JyunoLanguageServer
     JsonNode? Definition(JyunoDocument document , JsonNode p)
     {
         var occurrence = document.OccurrenceAt(ReadPosition(p));
-        var symbol = occurrence?.Symbol ?? occurrence?.Namespace?.Script;
-        if (symbol?.NameRange is not TextRange range)
-            return null;
-        string uri = symbol.File is string file && (document.Path is null || !string.Equals(file , document.Path , StringComparison.Ordinal))
-            ? new Uri(file).AbsoluteUri
-            : UriOf(p);
-        return Location(uri , range);
-    }
-
-    List<Occurrence> SameTarget(JyunoDocument document , Occurrence occurrence)
-    {
-        if (occurrence.Symbol is ScriptSymbol symbol)
-            return document.Occurrences.Where(o => o.Symbol == symbol).ToList();
-        if (occurrence.Library is LibraryMember member)
-            return document.Occurrences.Where(o => o.Library == member).ToList();
-        if (occurrence.Namespace is NamespaceRef ns)
-            return document.Occurrences.Where(o => o.Namespace?.FullName == ns.FullName).ToList();
-        return new() { occurrence };
+        // 값의 타입을 몰라서 정하지 못한 멤버는 이름이 같은 것 모두
+        var symbols = occurrence?.SymbolCandidates.Count > 0 ? occurrence.SymbolCandidates : (occurrence?.Symbol ?? occurrence?.Namespace?.Script) is ScriptSymbol symbol ? new[] { symbol } : Array.Empty<ScriptSymbol>();
+        JsonArray locations = new();
+        foreach (var target in symbols)
+        {
+            if (target.NameRange is not TextRange range)
+                continue;
+            string uri = target.File is string file && (document.Path is null || !string.Equals(file , document.Path , StringComparison.Ordinal))
+                ? new Uri(file).AbsoluteUri
+                : UriOf(p);
+            locations.Add(Location(uri , range));
+        }
+        return locations.Count switch { 0 => null, 1 => locations[0]!.DeepClone(), _ => locations };
     }
 
     JsonNode? References(JyunoDocument document , JsonNode p)
@@ -397,7 +435,7 @@ public sealed partial class JyunoLanguageServer
         bool declaration = p["context"]?["includeDeclaration"]?.GetValue<bool>() ?? true;
         string uri = UriOf(p);
         JsonArray locations = new();
-        foreach (var o in SameTarget(document , occurrence))
+        foreach (var o in document.ReferencesTo(occurrence))
             if (declaration || !o.IsDeclaration)
                 locations.Add(Location(uri , o.Range));
         return locations;
@@ -408,7 +446,7 @@ public sealed partial class JyunoLanguageServer
         if (document.OccurrenceAt(ReadPosition(p)) is not Occurrence occurrence)
             return null;
         JsonArray highlights = new();
-        foreach (var o in SameTarget(document , occurrence))
+        foreach (var o in document.ReferencesTo(occurrence))
             highlights.Add(new JsonObject { ["range"] = Range(o.Range) , ["kind"] = o.IsWrite ? 3 : 2 });
         return highlights;
     }
@@ -419,21 +457,10 @@ public sealed partial class JyunoLanguageServer
 
     static readonly Regex identifier = new(@"^[\p{L}_][\p{L}\p{Nd}_]*$" , RegexOptions.CultureInvariant);
 
-    // 이 문서가 선언한 스크립트 기호만 바꿀 수 있음
-    static ScriptSymbol? Renamable(JyunoDocument document , Occurrence? occurrence)
-    {
-        var symbol = occurrence?.Symbol ?? occurrence?.Namespace?.Script;
-        if (symbol is null || symbol.IsImported && symbol.File != document.Path)
-            return null;
-        if (occurrence!.Namespace is { Library: not null })
-            return null;
-        return symbol;
-    }
-
     JsonNode? PrepareRename(JyunoDocument document , JsonNode p)
     {
         var occurrence = document.OccurrenceAt(ReadPosition(p));
-        if (Renamable(document , occurrence) is null)
+        if (document.RenameTarget(occurrence , out _) is null)
             return null;
         return new JsonObject { ["range"] = Range(occurrence!.Range) , ["placeholder"] = occurrence.Name };
     }
@@ -446,11 +473,8 @@ public sealed partial class JyunoLanguageServer
             return null;
         var document = text_document.Analyze(options , generation);
         var occurrence = document.OccurrenceAt(ReadPosition(p!));
-        if (Renamable(document , occurrence) is null)
-        {
-            error = "이 문서에서 선언한 이름만 바꿀 수 있습니다.";
+        if (document.RenameTarget(occurrence , out error) is null)
             return null;
-        }
         string name = p!["newName"]!.GetValue<string>();
         if (!identifier.IsMatch(name) || Keywords.All.Contains(name))
         {
@@ -458,8 +482,14 @@ public sealed partial class JyunoLanguageServer
             return null;
         }
         JsonArray edits = new();
-        foreach (var o in SameTarget(document , occurrence!))
-            edits.Add(new JsonObject { ["range"] = Range(o.Range) , ["newText"] = name });
+        var result = document.Rename(occurrence! , name);
+        if (!result.Ok)
+        {
+            error = result.Error;
+            return null;
+        }
+        foreach (var range in result.Ranges)
+            edits.Add(new JsonObject { ["range"] = Range(range) , ["newText"] = name });
         return new JsonObject { ["changes"] = new JsonObject { [uri] = edits } };
     }
 
@@ -471,10 +501,17 @@ public sealed partial class JyunoLanguageServer
     {
         var own = document.Symbols.Where(s => !s.IsImported || s.File == document.Path).Where(s => s.NameRange is not null).ToList();
         var top = own.Where(s => s.Kind is ScriptSymbolKind.Namespace or ScriptSymbolKind.Function or ScriptSymbolKind.Global or ScriptSymbolKind.Constant
-            or ScriptSymbolKind.Enum or ScriptSymbolKind.EnumMember && s.Owner is null).ToList();
+            or ScriptSymbolKind.Enum or ScriptSymbolKind.EnumMember && s.Owner is null || s.IsType || s.IsMember).ToList();
         int kind(ScriptSymbol s) => s.Kind switch {
             ScriptSymbolKind.Namespace => SymbolNamespace,
+            ScriptSymbolKind.Function or ScriptSymbolKind.Method when s.Function?.Operator is not null => SymbolOperator,
             ScriptSymbolKind.Function => SymbolFunction,
+            ScriptSymbolKind.Class => SymbolClass,
+            ScriptSymbolKind.Struct => SymbolStruct,
+            ScriptSymbolKind.Interface => SymbolInterface,
+            ScriptSymbolKind.Field => SymbolField,
+            ScriptSymbolKind.Method => SymbolMethod,
+            ScriptSymbolKind.Property => SymbolProperty,
             ScriptSymbolKind.Constant => SymbolConstant,
             ScriptSymbolKind.Enum => SymbolEnum,
             ScriptSymbolKind.EnumMember => SymbolEnumMember,
@@ -506,7 +543,7 @@ public sealed partial class JyunoLanguageServer
         }
         JsonObject node(ScriptSymbol s) => new() {
             ["name"] = s.Name ,
-            ["detail"] = s.Kind is ScriptSymbolKind.Namespace ? "" : s.Declaration ,
+            ["detail"] = s.Kind is ScriptSymbolKind.Namespace ? "" : Detail(s) ,
             ["kind"] = kind(s) ,
             ["range"] = Range(full(s)) ,
             ["selectionRange"] = Range(s.NameRange!.Value) ,
@@ -514,13 +551,14 @@ public sealed partial class JyunoLanguageServer
         };
         Dictionary<string , JsonObject> namespaces = new(StringComparer.Ordinal);
         JsonArray roots = new();
-        foreach (var s in top.Where(s => s.Kind is ScriptSymbolKind.Namespace or ScriptSymbolKind.Enum).OrderBy(s => s.FullName.Count(c => c == '.')))
+        static bool container(ScriptSymbol s) => s.Kind is ScriptSymbolKind.Namespace or ScriptSymbolKind.Enum || s.IsType;
+        foreach (var s in top.Where(container).OrderBy(s => s.FullName.Count(c => c == '.')))
         {
             var item = node(s);
             namespaces[s.FullName] = item;
             (s.Namespace.Length > 0 && namespaces.TryGetValue(s.Namespace , out var parent) ? parent["children"]!.AsArray() : roots).Add(item);
         }
-        foreach (var s in top.Where(s => s.Kind is not (ScriptSymbolKind.Namespace or ScriptSymbolKind.Enum)).OrderBy(s => s.NameRange!.Value.Start))
+        foreach (var s in top.Where(s => !container(s)).OrderBy(s => s.NameRange!.Value.Start))
         {
             var item = node(s);
             (s.Namespace.Length > 0 && namespaces.TryGetValue(s.Namespace , out var parent) ? parent["children"]!.AsArray() : roots).Add(item);
@@ -617,6 +655,12 @@ public sealed partial class JyunoLanguageServer
                                 ScriptSymbolKind.Function => type("function"),
                                 ScriptSymbolKind.Parameter => type("parameter"),
                                 ScriptSymbolKind.EnumMember => type("enumMember"),
+                                ScriptSymbolKind.Class => type("class"),
+                                ScriptSymbolKind.Struct => type("struct"),
+                                ScriptSymbolKind.Interface => type("interface"),
+                                ScriptSymbolKind.Field or ScriptSymbolKind.Property => type("property"),
+                                ScriptSymbolKind.Method => type("method"),
+                                ScriptSymbolKind.TypeParameter => type("typeParameter"),
                                 _ => type("variable")
                             };
                             if (s.Kind is ScriptSymbolKind.Constant or ScriptSymbolKind.EnumMember || s.Kind is ScriptSymbolKind.Parameter && s.Constexpr)
@@ -647,6 +691,9 @@ public sealed partial class JyunoLanguageServer
                     }
                     else if (Keywords.GenericTypeNames.Contains(token.Token.Text))
                         t = type("type");
+                    // 프로퍼티의 get과 set
+                    else if (token.Token.Text is "get" or "set" && document.Tokens.Previous(token) is { } previous && (previous.Kind is TokenKind.Comma || previous.IsKeyword("private")))
+                        t = type("keyword");
                     break;
                 case TokenKind.NewLine or TokenKind.LParen or TokenKind.RParen or TokenKind.LBracket or TokenKind.RBracket
                     or TokenKind.LBrace or TokenKind.RBrace or TokenKind.Comma or TokenKind.Dot:
