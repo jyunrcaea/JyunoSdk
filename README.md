@@ -155,7 +155,7 @@ $ ./out/game                         # .NET 없이 실행되는 실행 파일
 C# 프로젝트에 `Jyuno.Build` 패키지를 넣으면 `JyunoScript`로 정한 `.uno` 파일을 C# 컴파일 전에 AOT 코드로 바꿔 함께 컴파일합니다. 같은 버전의 `Jyuno`는 의존성으로 따라옵니다.
 ```xml
 <ItemGroup>
-  <PackageReference Include="Jyuno.Build" Version="2.0.0-preview.8" />
+  <PackageReference Include="Jyuno.Build" Version="2.0.0-preview.9" />
   <JyunoScript Include="Scripts/game.uno" />
   <JyunoScript Include="Scripts/mod.uno" Namespace="Mods" ClassName="Plugin" Public="false" Libraries="console,math" Host="Game.Spawn" />
 </ItemGroup>
@@ -283,8 +283,8 @@ Jyuno에 새 라이브러리 함수가 추가되면 `src/JyunoSdk.Analysis/Libra
 3. CI(모든 운영체제의 테스트와 6개 RID의 NativeAOT)가 통과하는지 봅니다.
 4. 그 버전의 `Jyuno`가 NuGet에 올라온 뒤에 태그를 푸시합니다. (릴리즈 워크플로우는 NuGet의 Jyuno로 빌드함)
 ```
-git tag v2.0.0-preview.8
-git push origin v2.0.0-preview.8
+git tag v2.0.0-preview.9
+git push origin v2.0.0-preview.9
 ```
 태그 대신 Actions 탭의 Release 워크플로우를 직접 실행(Run workflow)하고 버전을 입력해도 됩니다. 이때는 선택한 브랜치의 커밋에 `v(버전)` 태그가 만들어집니다. `-`가 들어간 버전(예: `2.0.0-preview.2`)은 프리릴리즈로 올라갑니다.
 NuGet 배포는 [Trusted Publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing)을 사용합니다. nuget.org의 Trusted Publishing 정책(저장소 `jyunrcaea/JyunoSdk`, 워크플로우 `release.yml`, 환경 `production`)을 먼저 만들어야 합니다.
